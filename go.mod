@@ -1,4 +1,4 @@
-module github.com/tetratelabs/wazero
+module github.com/wazero/wazero
 
 // Floor Go version of wazero (current - 1)
 go 1.25.0

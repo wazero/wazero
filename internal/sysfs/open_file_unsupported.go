@@ -2,7 +2,7 @@
 
 package sysfs
 
-import "github.com/tetratelabs/wazero/experimental/sys"
+import "github.com/wazero/wazero/experimental/sys"
 
 const supportedSyscallOflag = sys.Oflag(0)
 
