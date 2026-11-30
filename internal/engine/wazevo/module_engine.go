@@ -286,7 +286,8 @@ func (m *moduleEngine) ResolveImportedFunction(index, descFunc, indexInImportedM
 	// Write functionInstance.
 	binary.LittleEndian.PutUint64(m.opaque[executableOffset:], uint64(uintptr(unsafe.Pointer(executable))))
 	binary.LittleEndian.PutUint64(m.opaque[moduleCtxOffset:], uint64(uintptr(unsafe.Pointer(importedME.opaquePtr))))
-	binary.LittleEndian.PutUint64(m.opaque[typeIDOffset:], uint64(typeID))
+	binary.LittleEndian.PutUint32(m.opaque[typeIDOffset:], uint32(typeID))
+	binary.LittleEndian.PutUint32(m.opaque[typeIDOffset+4:], indexInImportedModule)
 
 	// Write importedFunction so that it can be used by NewFunction.
 	m.importedFunctions[index] = importedFunction{me: importedME, indexInModule: indexInImportedModule}
