@@ -88,7 +88,7 @@ jobs:
           - version: ubuntu-24.04
             name: Ubuntu
             arch: amd64
-          - version: macos-14
+          - version: macos-26
             name: macOS
             arch: arm64
           - version: windows-2025
@@ -125,7 +125,7 @@ jobs:
     strategy:
       fail-fast: false # don't fail fast as sometimes failures are arch/OS specific
       matrix:
-        os: [ubuntu-24.04, macos-14, windows-2022]
+        os: [ubuntu-24.04, macos-26, windows-2022]
 
     steps:
       - uses: actions/cache@v5
@@ -189,7 +189,7 @@ jobs:
         - version: ubuntu-24.04
           name: Ubuntu
           arch: amd64
-        - version: macos-14
+        - version: macos-26
           name: macOS
           arch: arm64
         - version: windows-2025
@@ -246,7 +246,7 @@ jobs:
           - version: ubuntu-24.04
             name: Ubuntu
             arch: amd64
-          - version: macos-14
+          - version: macos-26
             name: macOS
             arch: arm64
 
