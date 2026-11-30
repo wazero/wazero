@@ -8,10 +8,10 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/tetratelabs/wazero/internal/testing/require"
-	"github.com/tetratelabs/wazero/internal/u32"
-	"github.com/tetratelabs/wazero/internal/u64"
-	"github.com/tetratelabs/wazero/internal/wasm"
+	"github.com/wazero/wazero/internal/testing/require"
+	"github.com/wazero/wazero/internal/u32"
+	"github.com/wazero/wazero/internal/u64"
+	"github.com/wazero/wazero/internal/wasm"
 )
 
 var testVersion = "0.0.1"
