@@ -17,7 +17,7 @@ func (m *ModuleInstance) LookupFunction(t *TableInstance, typeId FunctionTypeID,
 		// This case, the found function is a host function stored in the table. Generally, Engine.NewFunction are only
 		// responsible for calling Wasm-defined functions (not designed for calling Go functions!). Hence we need to wrap
 		// the host function as a special case.
-		def := &source.FunctionDefinitionSection[index]
+		def := source.FunctionDefinition(index)
 		goF := source.CodeSection[index].GoFunc
 		switch typed := goF.(type) {
 		case api.GoFunction:

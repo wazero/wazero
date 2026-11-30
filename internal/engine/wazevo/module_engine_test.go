@@ -196,22 +196,25 @@ func TestModuleEngine_ResolveImportedFunction(t *testing.T) {
 		op         *byte
 		executable *byte
 		expTypeID  wasm.FunctionTypeID
+		expIndex   wasm.Index
 	}{
-		{index: 0, op: &op1, executable: &importing.parent.executable[1], expTypeID: 111},
-		{index: 1, op: &op2, executable: &imported.parent.executable[50], expTypeID: 888},
-		{index: 2, op: &op1, executable: &importing.parent.executable[10], expTypeID: 333},
-		{index: 3, op: &op1, executable: &importing.parent.executable[5], expTypeID: 222},
+		{index: 0, op: &op1, executable: &importing.parent.executable[1], expTypeID: 111, expIndex: 0},
+		{index: 1, op: &op2, executable: &imported.parent.executable[50], expTypeID: 888, expIndex: 0},
+		{index: 2, op: &op1, executable: &importing.parent.executable[10], expTypeID: 333, expIndex: 2},
+		{index: 3, op: &op1, executable: &importing.parent.executable[5], expTypeID: 222, expIndex: 1},
 	} {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
 			buf := m.opaque[begin+wazevoapi.FunctionInstanceSize*tc.index:]
 			actualExecutable := binary.LittleEndian.Uint64(buf)
 			actualOpaquePtr := binary.LittleEndian.Uint64(buf[8:])
-			actualTypeID := binary.LittleEndian.Uint64(buf[16:])
+			actualTypeID := binary.LittleEndian.Uint32(buf[16:])
+			actualIndex := binary.LittleEndian.Uint32(buf[20:])
 			expExecutable := uint64(uintptr(unsafe.Pointer(tc.executable)))
 			expOpaquePtr := uint64(uintptr(unsafe.Pointer(tc.op)))
 			require.Equal(t, expExecutable, actualExecutable)
 			require.Equal(t, expOpaquePtr, actualOpaquePtr)
-			require.Equal(t, uint64(tc.expTypeID), actualTypeID)
+			require.Equal(t, uint32(tc.expTypeID), actualTypeID)
+			require.Equal(t, tc.expIndex, actualIndex)
 		})
 	}
 }
@@ -268,12 +271,14 @@ func TestModuleEngine_ResolveImportedFunction_recursive(t *testing.T) {
 			buf := m.opaque[begin+wazevoapi.FunctionInstanceSize*tc.index:]
 			actualExecutable := binary.LittleEndian.Uint64(buf)
 			actualOpaquePtr := binary.LittleEndian.Uint64(buf[8:])
-			actualTypeID := binary.LittleEndian.Uint64(buf[16:])
+			actualTypeID := binary.LittleEndian.Uint32(buf[16:])
+			actualIndex := binary.LittleEndian.Uint32(buf[20:])
 			expExecutable := uint64(uintptr(unsafe.Pointer(tc.executable)))
 			expOpaquePtr := uint64(uintptr(unsafe.Pointer(tc.op)))
 			require.Equal(t, expExecutable, actualExecutable)
 			require.Equal(t, expOpaquePtr, actualOpaquePtr)
-			require.Equal(t, uint64(tc.expTypeID), actualTypeID)
+			require.Equal(t, uint32(tc.expTypeID), actualTypeID)
+			require.Equal(t, wasm.Index(tc.index), actualIndex)
 		})
 	}
 }
@@ -349,12 +354,14 @@ func TestModuleEngine_ResolveImportedFunction_multilevel(t *testing.T) {
 			buf := m.opaque[begin+wazevoapi.FunctionInstanceSize*tc.index:]
 			actualExecutable := binary.LittleEndian.Uint64(buf)
 			actualOpaquePtr := binary.LittleEndian.Uint64(buf[8:])
-			actualTypeID := binary.LittleEndian.Uint64(buf[16:])
+			actualTypeID := binary.LittleEndian.Uint32(buf[16:])
+			actualIndex := binary.LittleEndian.Uint32(buf[20:])
 			expExecutable := uint64(uintptr(unsafe.Pointer(tc.executable)))
 			expOpaquePtr := uint64(uintptr(unsafe.Pointer(tc.op)))
 			require.Equal(t, expExecutable, actualExecutable)
 			require.Equal(t, expOpaquePtr, actualOpaquePtr)
-			require.Equal(t, uint64(tc.expTypeID), actualTypeID)
+			require.Equal(t, uint32(tc.expTypeID), actualTypeID)
+			require.Equal(t, tc.expImportedFunction.indexInModule, actualIndex)
 			require.Equal(t, tc.expImportedFunction, m.importedFunctions[tc.index])
 		})
 	}
@@ -388,6 +395,7 @@ func Test_functionInstance_offsets(t *testing.T) {
 	require.Equal(t, wazevoapi.FunctionInstanceExecutableOffset, int(unsafe.Offsetof(fi.executable)))
 	require.Equal(t, wazevoapi.FunctionInstanceModuleContextOpaquePtrOffset, int(unsafe.Offsetof(fi.moduleContextOpaquePtr)))
 	require.Equal(t, wazevoapi.FunctionInstanceTypeIDOffset, int(unsafe.Offsetof(fi.typeID)))
+	require.Equal(t, 20, int(unsafe.Offsetof(fi.indexInModule)))
 
 	m := wazevoapi.ModuleContextOffsetData{ImportedFunctionsBegin: 100}
 	ptr, moduleCtx, typeID := m.ImportedFunctionOffset(10)

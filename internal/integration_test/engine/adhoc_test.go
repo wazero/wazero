@@ -981,6 +981,60 @@ func testLookupFunction(t *testing.T, r wazero.Runtime) {
 		require.NoError(t, err)
 		require.Equal(t, uint64(1), res[0])
 	})
+
+	t.Run("imported and host functions", func(t *testing.T) {
+		var caller api.Module
+		_, err := r.NewHostModuleBuilder("lookup-host").
+			NewFunctionBuilder().WithFunc(func() uint32 { return 11 }).Export("first").
+			NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(func(_ context.Context, m api.Module, stack []uint64) {
+			caller = m
+			stack[0] = 77
+		}), nil, []api.ValueType{api.ValueTypeI32}).Export("second").Instantiate(testCtx)
+		require.NoError(t, err)
+
+		providerBin := binaryencoding.EncodeModule(&wasm.Module{
+			TypeSection:     []wasm.FunctionType{{Results: []wasm.ValueType{i32}}},
+			FunctionSection: []wasm.Index{0, 0},
+			CodeSection: []wasm.Code{
+				{Body: []byte{wasm.OpcodeI32Const, 42, wasm.OpcodeEnd}},
+				{Body: []byte{wasm.OpcodeI32Const, 43, wasm.OpcodeEnd}},
+			},
+			ExportSection: []wasm.Export{{Name: "second", Type: wasm.ExternTypeFunc, Index: 1}},
+		})
+		_, err = r.InstantiateWithConfig(testCtx, providerBin, wazero.NewModuleConfig().WithName("lookup-provider"))
+		require.NoError(t, err)
+
+		leafBin := binaryencoding.EncodeModule(&wasm.Module{
+			TypeSection: []wasm.FunctionType{{Results: []wasm.ValueType{i32}}},
+			ImportSection: []wasm.Import{
+				{Module: "lookup-host", Name: "first", Type: wasm.ExternTypeFunc, DescFunc: 0},
+				{Module: "lookup-host", Name: "second", Type: wasm.ExternTypeFunc, DescFunc: 0},
+				{Module: "lookup-provider", Name: "second", Type: wasm.ExternTypeFunc, DescFunc: 0},
+			},
+			TableSection: []wasm.Table{{Min: 2, Type: wasm.RefTypeFuncref}},
+			ElementSection: []wasm.ElementSegment{{
+				OffsetExpr: wasm.NewConstantExpressionFromI32(0),
+				TableIndex: 0,
+				Init: []wasm.ConstantExpression{
+					wasm.NewConstantExpressionFromOpcode(wasm.OpcodeRefFunc, []byte{1}),
+					wasm.NewConstantExpressionFromOpcode(wasm.OpcodeRefFunc, []byte{2}),
+				},
+			}},
+		})
+		leaf, err := r.Instantiate(testCtx, leafBin)
+		require.NoError(t, err)
+
+		hostFn := table.LookupFunction(leaf, 0, 0, nil, []api.ValueType{api.ValueTypeI32})
+		res, err := hostFn.Call(testCtx)
+		require.NoError(t, err)
+		require.Equal(t, []uint64{77}, res)
+		require.Equal(t, leaf, caller)
+
+		importedFn := table.LookupFunction(leaf, 0, 1, nil, []api.ValueType{api.ValueTypeI32})
+		res, err = importedFn.Call(testCtx)
+		require.NoError(t, err)
+		require.Equal(t, []uint64{43}, res)
+	})
 }
 
 func testMemoryGrowInRecursiveCall(t *testing.T, r wazero.Runtime) {
