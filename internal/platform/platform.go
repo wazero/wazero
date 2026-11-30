@@ -22,13 +22,9 @@ func CompilerSupports(features api.CoreFeatures) bool {
 }
 
 func compilerPlatformSupports(features api.CoreFeatures) bool {
-	return compilerPlatformSupportsTarget(runtime.GOOS, runtime.GOARCH, features)
-}
-
-func compilerPlatformSupportsTarget(goos, goarch string, features api.CoreFeatures) bool {
-	switch goos {
+	switch runtime.GOOS {
 	case "linux", "android", "darwin", "freebsd", "netbsd", "windows":
-		if goarch == "arm64" {
+		if runtime.GOARCH == "arm64" {
 			if features.IsEnabled(experimental.CoreFeaturesThreads) {
 				return CpuFeatures.Has(CpuFeatureArm64Atomic)
 			}
@@ -36,7 +32,7 @@ func compilerPlatformSupportsTarget(goos, goarch string, features api.CoreFeatur
 		}
 		fallthrough
 	case "dragonfly", "solaris", "illumos":
-		return goarch == "amd64" && CpuFeatures.Has(CpuFeatureAmd64SSE4_1)
+		return runtime.GOARCH == "amd64" && CpuFeatures.Has(CpuFeatureAmd64SSE4_1)
 	default:
 		return false
 	}
