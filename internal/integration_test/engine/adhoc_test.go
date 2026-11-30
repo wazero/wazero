@@ -184,6 +184,61 @@ func testEnsureTerminationOnClose(t *testing.T, r wazero.Runtime) {
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "module closed with exit_code(2)")
 	})
+
+	t.Run("cross-module nested infinite loop", func(t *testing.T) {
+		calleeBin := binaryencoding.EncodeModule(&wasm.Module{
+			TypeSection:     []wasm.FunctionType{{}},
+			FunctionSection: []wasm.Index{0, 0},
+			CodeSection: []wasm.Code{
+				{Body: []byte{wasm.OpcodeLoop, 0x40, wasm.OpcodeBr, 0, wasm.OpcodeEnd, wasm.OpcodeEnd}},
+				{Body: []byte{wasm.OpcodeCall, 0, wasm.OpcodeEnd}},
+			},
+			ExportSection: []wasm.Export{{Name: "run", Type: wasm.ExternTypeFunc, Index: 1}},
+		})
+		_, err := r.InstantiateWithConfig(context.Background(), calleeBin, wazero.NewModuleConfig().WithName("termination-callee"))
+		require.NoError(t, err)
+
+		callerBin := binaryencoding.EncodeModule(&wasm.Module{
+			TypeSection:     []wasm.FunctionType{{}},
+			ImportSection:   []wasm.Import{{Module: "termination-callee", Name: "run", Type: wasm.ExternTypeFunc, DescFunc: 0}},
+			FunctionSection: []wasm.Index{0},
+			CodeSection:     []wasm.Code{{Body: []byte{wasm.OpcodeCall, 0, wasm.OpcodeEnd}}},
+			ExportSection:   []wasm.Export{{Name: "entry", Type: wasm.ExternTypeFunc, Index: 1}},
+		})
+		caller, err := r.InstantiateWithConfig(context.Background(), callerBin, wazero.NewModuleConfig().WithName("termination-caller"))
+		require.NoError(t, err)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		_, err = caller.ExportedFunction("entry").Call(ctx)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "module closed with context deadline exceeded")
+	})
+
+	t.Run("already closed module skips execution", func(t *testing.T) {
+		var hostCalls int
+		_, err := r.NewHostModuleBuilder("closed-call-host").
+			NewFunctionBuilder().WithFunc(func() { hostCalls++ }).Export("bump").
+			Instantiate(context.Background())
+		require.NoError(t, err)
+
+		modBin := binaryencoding.EncodeModule(&wasm.Module{
+			TypeSection:     []wasm.FunctionType{{}},
+			ImportSection:   []wasm.Import{{Module: "closed-call-host", Name: "bump", Type: wasm.ExternTypeFunc, DescFunc: 0}},
+			FunctionSection: []wasm.Index{0},
+			CodeSection:     []wasm.Code{{Body: []byte{wasm.OpcodeCall, 0, wasm.OpcodeEnd}}},
+			ExportSection:   []wasm.Export{{Name: "run", Type: wasm.ExternTypeFunc, Index: 1}},
+		})
+		mod, err := r.InstantiateWithConfig(context.Background(), modBin, wazero.NewModuleConfig().WithName("closed-call-mod"))
+		require.NoError(t, err)
+		fn := mod.ExportedFunction("run")
+		require.NoError(t, mod.CloseWithExitCode(context.Background(), 2))
+
+		_, err = fn.Call(context.Background())
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "module closed with exit_code(2)")
+		require.Equal(t, 0, hostCalls)
+	})
 }
 
 func testUserDefinedPrimitiveHostFunc(t *testing.T, r wazero.Runtime) {

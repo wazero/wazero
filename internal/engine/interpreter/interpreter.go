@@ -743,6 +743,9 @@ func (ce *callEngine) CallWithStack(ctx context.Context, stack []uint64) error {
 
 func (ce *callEngine) call(ctx context.Context, params, results []uint64) (_ []uint64, err error) {
 	m := ce.f.moduleInstance
+	if err := m.FailIfClosed(); err != nil {
+		return nil, err
+	}
 	if ce.f.parent.ensureTermination {
 		select {
 		case <-ctx.Done():
@@ -904,6 +907,9 @@ func (ce *callEngine) callNativeFunc(ctx context.Context, m *wasm.ModuleInstance
 		// how the stack is modified, etc.
 		switch op.Kind {
 		case operationKindBuiltinFunctionCheckExitCode:
+			if err := ce.f.moduleInstance.FailIfClosed(); err != nil {
+				panic(err)
+			}
 			if err := m.FailIfClosed(); err != nil {
 				panic(err)
 			}
