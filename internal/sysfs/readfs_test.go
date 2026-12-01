@@ -180,6 +180,42 @@ func TestReadFS_Open_Read(t *testing.T) {
 	}
 }
 
+func TestReadFS_Open_MutatingFlags(t *testing.T) {
+	tests := []struct {
+		name          string
+		path          string
+		flag          sys.Oflag
+		expectContent string // only checked when the file exists beforehand
+	}{
+		{name: "O_CREAT", path: "created.txt", flag: sys.O_RDONLY | sys.O_CREAT},
+		{name: "O_TRUNC", path: "existing.txt", flag: sys.O_RDONLY | sys.O_TRUNC, expectContent: "existing"},
+	}
+
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			existingPath := joinPath(tmpDir, "existing.txt")
+			require.NoError(t, os.WriteFile(existingPath, []byte("existing"), 0o600))
+
+			testFS := &ReadFS{FS: DirFS(tmpDir)}
+
+			_, errno := testFS.OpenFile(tc.path, tc.flag, 0o600)
+			require.EqualErrno(t, sys.EROFS, errno)
+
+			realPath := joinPath(tmpDir, tc.path)
+			if tc.expectContent == "" {
+				_, err := os.Stat(realPath)
+				require.True(t, os.IsNotExist(err))
+			} else {
+				content, err := os.ReadFile(realPath)
+				require.NoError(t, err)
+				require.Equal(t, tc.expectContent, string(content))
+			}
+		})
+	}
+}
+
 func TestReadFS_Stat(t *testing.T) {
 	tmpDir := t.TempDir()
 	require.NoError(t, fstest.WriteTestFiles(tmpDir))
