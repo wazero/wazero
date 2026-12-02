@@ -371,6 +371,9 @@ func (s *Store) instantiate(
 	m.buildGlobals(module, m.Engine.FunctionInstanceReference)
 	m.buildTags(module)
 	m.buildMemory(module, allocator)
+	if module.MemorySection != nil {
+		m.MemoryInstance.GrowListener, _ = ctx.Value(expctxkeys.MemoryGrowListenerKey{}).(experimental.MemoryGrowListener)
+	}
 	m.Exports = module.Exports
 	for _, exp := range m.Exports {
 		if exp.Type == ExternTypeTable {

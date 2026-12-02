@@ -63,7 +63,8 @@ type MemoryInstance struct {
 	// ownerModuleEngine is the module engine that owns this memory instance.
 	ownerModuleEngine ModuleEngine
 
-	expBuffer experimental.LinearMemory
+	expBuffer    experimental.LinearMemory
+	GrowListener experimental.MemoryGrowListener
 }
 
 // NewMemoryInstance creates a new instance based on the parameters in the SectionIDMemory.
@@ -234,14 +235,20 @@ func (m *MemoryInstance) Grow(delta uint32) (result uint32, ok bool) {
 	}
 
 	currentPages := m.Pages()
-	if delta == 0 {
-		return currentPages, true
-	}
-
 	newPages := currentPages + delta
 	if newPages > m.Max || int32(delta) < 0 {
 		return 0, false
-	} else if m.expBuffer != nil {
+	}
+	if m.GrowListener != nil && !m.GrowListener.MemoryGrowing(m, delta) {
+		return 0, false
+	}
+	if delta == 0 {
+		if m.GrowListener != nil {
+			m.GrowListener.MemoryGrown(m, delta)
+		}
+		return currentPages, true
+	}
+	if m.expBuffer != nil {
 		buffer := m.expBuffer.Reallocate(MemoryPagesToBytesNum(newPages))
 		if buffer == nil {
 			// Allocator failed to grow.
@@ -277,6 +284,9 @@ func (m *MemoryInstance) Grow(delta uint32) (result uint32, ok bool) {
 		}
 	}
 	m.ownerModuleEngine.MemoryGrown()
+	if m.GrowListener != nil {
+		m.GrowListener.MemoryGrown(m, delta)
+	}
 	return currentPages, true
 }
 

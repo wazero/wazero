@@ -3,6 +3,7 @@ package experimental
 import (
 	"context"
 
+	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/internal/expctxkeys"
 )
 
@@ -49,4 +50,20 @@ func WithMemoryAllocator(ctx context.Context, allocator MemoryAllocator) context
 		return context.WithValue(ctx, expctxkeys.MemoryAllocatorKey{}, allocator)
 	}
 	return ctx
+}
+
+// MemoryGrowListener runs synchronously on the goroutine growing a memory.
+// MemoryGrowing may reject the request before allocating. MemoryGrown runs
+// after every successful growth, including delta zero, before guest execution
+// continues. Listener implementations must not grow the same memory recursively.
+type MemoryGrowListener interface {
+	MemoryGrowing(memory api.Memory, delta uint32) bool
+	MemoryGrown(memory api.Memory, delta uint32)
+}
+
+// WithMemoryGrowListener attaches the listener to memories owned by modules
+// instantiated with ctx. Imported memories retain their defining module's
+// listener. Passing nil clears any listener inherited from ctx.
+func WithMemoryGrowListener(ctx context.Context, listener MemoryGrowListener) context.Context {
+	return context.WithValue(ctx, expctxkeys.MemoryGrowListenerKey{}, listener)
 }
