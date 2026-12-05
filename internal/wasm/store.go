@@ -273,8 +273,12 @@ func (m *ModuleInstance) applyData(data []DataSegment) error {
 	m.DataInstances = make([][]byte, len(data))
 	for i := range data {
 		d := &data[i]
-		m.DataInstances[i] = d.Init
-		if !d.IsPassive() {
+		if d.IsPassive() {
+			// Only passive data segments can be accessed as data instances. Active ones are
+			// dropped right after being applied to memory during instantiation.
+			// See https://webassembly.github.io/spec/core/exec/modules.html#instantiation
+			m.DataInstances[i] = d.Init
+		} else {
 			offsetExprResults := evaluateConstExprInModuleInstance(&d.OffsetExpression, m)
 			offset := int(offsetExprResults[0])
 			if offset < 0 || offset+len(d.Init) > len(m.MemoryInstance.Buffer) {

@@ -1084,3 +1084,19 @@ func Test2260(t *testing.T) {
 	}
 	nodiff.RequireNoDiffT(t, getWasmBinary(t, "2260"), false, false)
 }
+
+// Test2602 ensures that active data segments are dropped after instantiation, so that a
+// non-zero length memory.init on them traps while a zero-length one still succeeds.
+func Test2602(t *testing.T) {
+	run(t, func(t *testing.T, r wazero.Runtime) {
+		mod, err := r.Instantiate(ctx, getWasmBinary(t, "2602"))
+		require.NoError(t, err)
+
+		_, err = mod.ExportedFunction("init").Call(ctx)
+		require.NotNil(t, err)
+		require.Contains(t, err.Error(), "out of bounds memory access")
+
+		_, err = mod.ExportedFunction("init_zero").Call(ctx)
+		require.NoError(t, err)
+	})
+}
