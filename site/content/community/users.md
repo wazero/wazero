@@ -85,6 +85,12 @@ considering their efforts before starting your own!
 |:------------------|---------------------------------------------|
 | [colorer4go][50]  | Far Manager colorer plugin ported via wasm  |
 
+### Developer Tools
+
+| Name          | Description                                                                    |
+|:--------------|--------------------------------------------------------------------------------|
+| [EasyP][52]   | Protocol Buffers CLI that runs protoc's built-in code generators as Wasm       |
+
 ## Updating this list
 
 This is a community maintained list. It may have an inaccurate or outdated
@@ -191,3 +197,5 @@ experience.
 [50]: https://github.com/unxed/colorer4go
 
 [51]: https://github.com/unxed/f4
+
+[52]: https://github.com/easyp-tech/easyp
