@@ -9,11 +9,12 @@ import (
 	"github.com/tetratelabs/wazero/internal/wasm"
 )
 
-func buildHostModuleOpaque(m *wasm.Module, listeners []experimental.FunctionListener) moduleContextOpaque {
+func buildHostModuleOpaque(instance *wasm.ModuleInstance, listeners []experimental.FunctionListener) moduleContextOpaque {
+	m := instance.Source
 	size := len(m.CodeSection)*16 + 32
 	ret := newAlignedOpaque(size)
 
-	binary.LittleEndian.PutUint64(ret[0:], uint64(uintptr(unsafe.Pointer(m))))
+	binary.LittleEndian.PutUint64(ret[0:], uint64(uintptr(unsafe.Pointer(instance))))
 
 	if len(listeners) > 0 {
 		//nolint:staticcheck
@@ -39,7 +40,7 @@ func hostModuleFromOpaque(opaqueBegin uintptr) *wasm.Module {
 	sh.Data = opaqueBegin
 	sh.Len = 32
 	sh.Cap = 32
-	return *(**wasm.Module)(unsafe.Pointer(&opaqueViewOverSlice[0]))
+	return moduleInstanceFromOpaquePtr(&opaqueViewOverSlice[0]).Source
 }
 
 func hostModuleListenersSliceFromOpaque(opaqueBegin uintptr) []experimental.FunctionListener {

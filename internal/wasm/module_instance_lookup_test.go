@@ -12,7 +12,9 @@ import (
 func TestModuleInstance_LookupFunction(t *testing.T) {
 	var called int
 	hostModule := &Module{
-		IsHostModule: true,
+		IsHostModule:    true,
+		TypeSection:     []FunctionType{{}},
+		FunctionSection: []Index{0, 0},
 		CodeSection: []Code{
 			{GoFunc: api.GoFunc(func(context.Context, []uint64) {
 				called++
@@ -21,7 +23,6 @@ func TestModuleInstance_LookupFunction(t *testing.T) {
 				called++
 			})},
 		},
-		FunctionDefinitionSection: []FunctionDefinition{{}, {}},
 	}
 
 	me := &mockModuleEngine{
