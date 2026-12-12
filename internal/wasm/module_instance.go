@@ -24,45 +24,38 @@ func (m *ModuleInstance) FailIfClosed() (err error) {
 	return nil
 }
 
-// CloseModuleOnCanceledOrTimeout take a context `ctx`, which might be a Cancel or Timeout context,
-// and spawns the Goroutine to check the context is canceled ot deadline exceeded. If it reaches
-// one of the conditions, it sets the appropriate exit code.
+func noopCancel() {}
+
+// CloseModuleOnCanceledOrTimeout takes a context `ctx`, which might be a Cancel or Timeout context,
+// and registers an AfterFunc hook to set the appropriate exit code if the context is canceled or
+// exceeds its deadline. Unlike spawning a watcher goroutine per call, context.AfterFunc runs no
+// goroutine when the returned cancel function is invoked before ctx completes.
 //
-// Callers of this function must invoke the returned context.CancelFunc to release the spawned Goroutine.
+// Callers of this function must invoke the returned context.CancelFunc to unregister the hook.
 func (m *ModuleInstance) CloseModuleOnCanceledOrTimeout(ctx context.Context) context.CancelFunc {
-	// Creating an empty channel in this case is a bit more efficient than
-	// creating a context.Context and canceling it with the same effect. We
-	// really just need to be notified when to stop listening to the users
-	// context. Closing the channel will unblock the select in the goroutine
-	// causing it to return an stop listening to ctx.Done().
-	cancelChan := make(chan struct{})
-	go m.closeModuleOnCanceledOrTimeout(ctx, cancelChan)
-	return func() { close(cancelChan) }
+	if ctx.Done() == nil {
+		return noopCancel
+	}
+	if ctx.Err() != nil {
+		m.closeOnCtxErrWithoutClosingResource(ctx)
+		return noopCancel
+	}
+	stop := context.AfterFunc(ctx, func() {
+		m.closeOnCtxErrWithoutClosingResource(ctx)
+	})
+	return func() {
+		stop()
+	}
 }
 
-// closeModuleOnCanceledOrTimeout is extracted from CloseModuleOnCanceledOrTimeout for testing.
-func (m *ModuleInstance) closeModuleOnCanceledOrTimeout(ctx context.Context, cancelChan <-chan struct{}) {
-	select {
-	case <-ctx.Done():
-		select {
-		case <-cancelChan:
-			// In some cases by the time this goroutine is scheduled, the caller
-			// has already closed both the context and the cancelChan. In this
-			// case go will randomize which branch of the outer select to enter
-			// and we don't want to close the module.
-		default:
-			// This is the same logic as CloseWithCtxErr except this calls closeWithExitCodeWithoutClosingResource
-			// so that we can defer the resource closure in FailIfClosed.
-			switch {
-			case errors.Is(ctx.Err(), context.Canceled):
-				// TODO: figure out how to report error here.
-				_ = m.closeWithExitCodeWithoutClosingResource(sys.ExitCodeContextCanceled)
-			case errors.Is(ctx.Err(), context.DeadlineExceeded):
-				// TODO: figure out how to report error here.
-				_ = m.closeWithExitCodeWithoutClosingResource(sys.ExitCodeDeadlineExceeded)
-			}
-		}
-	case <-cancelChan:
+// closeOnCtxErrWithoutClosingResource records the module exit code for a canceled or timed-out
+// context, deferring resource closure to FailIfClosed.
+func (m *ModuleInstance) closeOnCtxErrWithoutClosingResource(ctx context.Context) {
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		_ = m.closeWithExitCodeWithoutClosingResource(sys.ExitCodeContextCanceled)
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		_ = m.closeWithExitCodeWithoutClosingResource(sys.ExitCodeDeadlineExceeded)
 	}
 }
 
