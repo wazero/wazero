@@ -317,6 +317,11 @@ func (m *Module) Validate(enabledFeatures api.CoreFeatures) error {
 		return err
 	}
 
+	// Function bodies index the type section by tag type, so check those first.
+	if err = m.validateTagSection(); err != nil {
+		return err
+	}
+
 	if m.CodeSection != nil {
 		if err = m.validateFunctions(enabledFeatures, functions, globals, memory, tables, tags, MaximumFunctionIndex); err != nil {
 			return err
@@ -328,10 +333,6 @@ func (m *Module) Validate(enabledFeatures api.CoreFeatures) error {
 	}
 
 	if err = m.validateDataCountSection(); err != nil {
-		return err
-	}
-
-	if err = m.validateTagSection(); err != nil {
 		return err
 	}
 	return nil
@@ -451,10 +452,14 @@ func (m *Module) validateFunctions(enabledFeatures api.CoreFeatures, functions [
 	br := bytes.NewReader(nil)
 	// Also, we reuse the stacks across multiple function validations to reduce allocations.
 	vs := &stacks{}
+	// Check every type index before validating any body, as a body can call
+	// a function that comes after it.
 	for idx, typeIndex := range m.FunctionSection {
 		if typeIndex >= typeCount {
 			return fmt.Errorf("invalid %s: type section index %d out of range", m.funcDesc(SectionIDFunction, Index(idx)), typeIndex)
 		}
+	}
+	for idx := range m.FunctionSection {
 		c := &m.CodeSection[idx]
 		if c.GoFunc != nil {
 			continue
