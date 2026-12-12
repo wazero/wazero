@@ -266,6 +266,18 @@ func TestDecodeModule_Errors(t *testing.T) {
 				subsectionIDModuleName, 0x02, 0x01, 'x'),
 			expectedErr: "section custom: redundant custom section name",
 		},
+		{
+			// The heap type of the last local (0x70) is past the declared body
+			// size of 3 bytes, which must be an error, not a negative body size.
+			name: "ref-typed local past the body size",
+			input: append(append(Magic, version...),
+				wasm.SectionIDType, 4, 1, 0x60, 0, 0,
+				wasm.SectionIDFunction, 2, 1, 0,
+				wasm.SectionIDCode, 6, 1,
+				3, 1, 1, wasm.RefPrefixNullable, 0x70,
+			),
+			expectedErr: "section code: read 0-th code segment: EOF",
+		},
 	}
 
 	for _, tt := range tests {

@@ -98,6 +98,9 @@ func decodeCode(r *bytes.Reader, codeSectionStart uint64, ret *wasm.Code) (err e
 				return err
 			}
 			remaining -= int64(before - r.Len())
+			if remaining < 0 {
+				return io.EOF
+			}
 		default:
 			vt = wasm.ValueType(b)
 		}
