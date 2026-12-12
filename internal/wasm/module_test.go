@@ -484,6 +484,19 @@ func TestModule_validateGlobals(t *testing.T) {
 	})
 }
 
+func TestModule_Validate_tagTypeOutOfRange(t *testing.T) {
+	// A body that throws a local tag must not be validated before the tag's
+	// type index is checked.
+	m := Module{
+		TypeSection:     []FunctionType{v_v},
+		FunctionSection: []Index{0},
+		CodeSection:     []Code{{Body: []byte{OpcodeThrow, 0, OpcodeEnd}}},
+		TagSection:      []Tag{{Type: 99}},
+	}
+	err := m.Validate(api.CoreFeaturesV2 | experimental.CoreFeaturesExceptionHandling)
+	require.EqualError(t, err, "tag[0] type index out of range")
+}
+
 func TestModule_validateFunctions(t *testing.T) {
 	t.Run("ok", func(t *testing.T) {
 		m := Module{
@@ -519,6 +532,18 @@ func TestModule_validateFunctions(t *testing.T) {
 		err := m.validateFunctions(api.CoreFeaturesV1, nil, nil, nil, nil, nil, MaximumFunctionIndex)
 		require.Error(t, err)
 		require.EqualError(t, err, "invalid function[0]: type section index 1 out of range")
+	})
+	t.Run("call to a later function out of range of types", func(t *testing.T) {
+		m := Module{
+			TypeSection:     []FunctionType{v_v},
+			FunctionSection: []Index{0, 99},
+			CodeSection: []Code{
+				{Body: []byte{OpcodeCall, 1, OpcodeEnd}},
+				{Body: []byte{OpcodeEnd}},
+			},
+		}
+		err := m.validateFunctions(api.CoreFeaturesV2, []Index{0, 99}, nil, nil, nil, nil, MaximumFunctionIndex)
+		require.EqualError(t, err, "invalid function[1]: type section index 99 out of range")
 	})
 	t.Run("invalid", func(t *testing.T) {
 		m := Module{
