@@ -1246,3 +1246,57 @@ func dirEmbedMapFS(t *testing.T, tmpDir string) (fs.FS, fs.FS, fs.FS) {
 	dirFS := os.DirFS(tmpDir)
 	return dirFS, embedFS, mapFS
 }
+
+// TestClosedOsFileRawFdSinks ensures the raw-fd paths of a closed osFile
+// return EBADF instead of issuing syscalls on the stale host descriptor,
+// which the kernel may have recycled for an unrelated host file.
+func TestClosedOsFileRawFdSinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("raw-fd non-blocking paths are not supported on Windows")
+	}
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	defer w.Close()
+
+	f := newOsFile("", experimentalsys.O_RDONLY|experimentalsys.O_NONBLOCK, 0, r).(*osFile)
+	staleFd := f.fd
+	require.EqualErrno(t, 0, f.Close())
+
+	// Recycle the stale descriptor number with an unrelated host pipe.
+	var pr, pw *os.File
+	for i := 0; i < 16 && pr == nil; i++ {
+		cr, cw, err := os.Pipe()
+		require.NoError(t, err)
+		if cr.Fd() == staleFd {
+			pr, pw = cr, cw
+		} else {
+			defer cr.Close()
+			defer cw.Close()
+		}
+	}
+	if pr == nil {
+		t.Skip("could not recycle the closed descriptor number")
+	}
+	defer pr.Close()
+	defer pw.Close()
+	_, err = pw.Write([]byte("host-pipe!"))
+	require.NoError(t, err)
+
+	buf := make([]byte, len("host-pipe!"))
+	_, errno := f.Read(buf)
+	require.EqualErrno(t, experimentalsys.EBADF, errno)
+
+	_, errno = f.Read(nil)
+	require.EqualErrno(t, experimentalsys.EBADF, errno)
+
+	_, errno = f.Write([]byte("x"))
+	require.EqualErrno(t, experimentalsys.EBADF, errno)
+
+	ready, errno := f.Poll(experimentalsys.POLLIN, 0)
+	require.EqualErrno(t, experimentalsys.EBADF, errno)
+	require.False(t, ready)
+
+	errno = f.SetNonblock(false)
+	require.EqualErrno(t, experimentalsys.EBADF, errno)
+	require.True(t, f.IsNonblock(), "failed SetNonblock must not mutate the flag")
+}

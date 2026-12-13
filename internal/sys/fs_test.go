@@ -245,8 +245,29 @@ func TestFSContext_Renumber(t *testing.T) {
 		// From does not exist.
 		require.Equal(t, sys.EBADF, fsc.Renumber(12345, 3))
 
-		// Both are preopen.
-		require.Equal(t, sys.ENOTSUP, fsc.Renumber(3, 3))
+		// Self-renumber of a preopen is a no-op: it moves nothing, so it
+		// cannot corrupt libc's preopen path-resolution table.
+		require.EqualErrno(t, 0, fsc.Renumber(3, 3))
+	})
+
+	t.Run("self-renumber is a no-op and leaves the file usable", func(t *testing.T) {
+		require.NoError(t, os.WriteFile(path.Join(tmpDir, "file.txt"), []byte("guest-file"), 0o600))
+
+		fd, errno := fsc.OpenFile(dirFS, "file.txt", sys.O_RDONLY, 0)
+		require.EqualErrno(t, 0, errno)
+
+		require.EqualErrno(t, 0, fsc.Renumber(fd, fd))
+
+		file, ok := fsc.LookupFile(fd)
+		require.True(t, ok)
+
+		buf := make([]byte, len("guest-file"))
+		n, errno := file.File.Read(buf)
+		require.EqualErrno(t, 0, errno)
+		require.Equal(t, "guest-file", string(buf[:n]))
+
+		// Stdio self-renumber is likewise a successful no-op.
+		require.EqualErrno(t, 0, fsc.Renumber(FdStdin, FdStdin))
 	})
 
 	t.Run("stdio fds are valid renumber targets", func(t *testing.T) {
