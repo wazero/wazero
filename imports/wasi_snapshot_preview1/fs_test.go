@@ -5185,3 +5185,38 @@ func openFile(t *testing.T, path string, flag experimentalsys.Oflag, perm fs.Fil
 	require.EqualErrno(t, 0, errno)
 	return f
 }
+
+// Test_fdRenumber_SameFD is the reproducer from wazero/wazero#2606:
+// renumbering a descriptor onto itself must not close the backing host
+// file, or later guest reads hit a recycled host descriptor.
+func Test_fdRenumber_SameFD(t *testing.T) {
+	tmpDir := t.TempDir()
+	require.NoError(t, os.WriteFile(joinPath(tmpDir, "file.txt"), []byte("guest-file"), 0o600))
+
+	mod, r, _ := requireProxyModule(t, wazero.NewModuleConfig().WithFSConfig(
+		wazero.NewFSConfig().WithReadOnlyDirMount(tmpDir, "/"),
+	))
+	defer r.Close(testCtx)
+
+	fsc := mod.(*wasm.ModuleInstance).Sys.FS()
+	preopen := getPreopen(t, fsc)
+	fd, errno := fsc.OpenFile(preopen, "file.txt", experimentalsys.O_RDONLY|experimentalsys.O_NONBLOCK, 0)
+	require.EqualErrno(t, 0, errno)
+
+	requireErrnoResult(t, wasip1.ErrnoSuccess, mod, wasip1.FdRenumberName, uint64(fd), uint64(fd))
+
+	// Unrelated host pipe recycles the closed OS FD number:
+	pr, pw, err := os.Pipe()
+	require.NoError(t, err)
+	defer pr.Close()
+	defer pw.Close()
+	_, err = pw.Write([]byte("host-pipe!"))
+	require.NoError(t, err)
+
+	require.True(t, mod.Memory().WriteUint32Le(0, 16))
+	require.True(t, mod.Memory().WriteUint32Le(4, 10))
+	requireErrnoResult(t, wasip1.ErrnoSuccess, mod, wasip1.FdReadName, uint64(fd), 0, 1, 8)
+	got, ok := mod.Memory().Read(16, 10)
+	require.True(t, ok)
+	require.Equal(t, "guest-file", string(got))
+}

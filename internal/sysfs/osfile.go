@@ -119,6 +119,7 @@ func (f *osFile) reopen() (errno experimentalsys.Errno) {
 	}
 	errno = f.checkSameFile(file)
 	if errno != 0 {
+		_ = file.Close()
 		return errno
 	}
 
@@ -159,6 +160,11 @@ func (f *osFile) IsNonblock() bool {
 
 // SetNonblock implements the same method as documented on experimentalsys.PollableFile
 func (f *osFile) SetNonblock(enable bool) (errno experimentalsys.Errno) {
+	// setNonblock passes f.fd straight to the host syscall; a closed entry
+	// must not toggle O_NONBLOCK on a recycled host descriptor.
+	if f.closed {
+		return experimentalsys.EBADF
+	}
 	if enable {
 		f.flag |= experimentalsys.O_NONBLOCK
 	} else {
@@ -188,6 +194,9 @@ func (f *osFile) Stat() (sys.Stat_t, experimentalsys.Errno) {
 
 // Read implements the same method as documented on sys.File
 func (f *osFile) Read(buf []byte) (n int, errno experimentalsys.Errno) {
+	if f.closed {
+		return 0, experimentalsys.EBADF
+	}
 	if len(buf) == 0 {
 		return 0, 0 // Short-circuit 0-len reads.
 	}
@@ -230,6 +239,9 @@ func (f *osFile) Seek(offset int64, whence int) (newOffset int64, errno experime
 
 // Poll implements the same method as documented on experimentalsys.Pollable
 func (f *osFile) Poll(flag experimentalsys.Pflag, timeoutMillis int32) (ready bool, errno experimentalsys.Errno) {
+	if f.closed {
+		return false, experimentalsys.EBADF
+	}
 	return poll(f.fd, flag, timeoutMillis)
 }
 
@@ -251,6 +263,9 @@ func (f *osFile) Readdir(n int) (dirents []experimentalsys.Dirent, errno experim
 
 // Write implements the same method as documented on sys.File
 func (f *osFile) Write(buf []byte) (n int, errno experimentalsys.Errno) {
+	if f.closed {
+		return 0, experimentalsys.EBADF
+	}
 	if len(buf) == 0 {
 		return 0, 0 // Short-circuit 0-len writes.
 	}
