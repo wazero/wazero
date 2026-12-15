@@ -42,10 +42,16 @@ func fileCacheKey(m *wasm.Module) (ret filecache.Key) {
 	return
 }
 
+// addCompiledModule adds a newly compiled module to the in-memory cache and,
+// when configured, to the file cache.
+//
+// The file cache only saves later compilations, so failing to write it, for
+// example on a full disk or a read-only directory, leaves the compilation
+// successful.
 func (e *engine) addCompiledModule(module *wasm.Module, cm *compiledModule) (c *compiledModule, err error) {
 	c = e.addCompiledModuleToMemory(module, cm)
 	if !module.IsHostModule && e.fileCache != nil {
-		err = e.addCompiledModuleToCache(module, c)
+		_ = e.addCompiledModuleToCache(module, c)
 	}
 	return
 }
@@ -121,31 +127,70 @@ func (e *engine) addCompiledModuleToCache(module *wasm.Module, cm *compiledModul
 	return
 }
 
+// getCompiledModuleFromCache loads the module's native code from the file
+// cache.
+//
+// Every failure reports a miss with a nil error so that the caller compiles
+// the module: an unreadable entry, a truncated or corrupt one, one from
+// another wazero version, or one whose functions do not match the module. A
+// rejected entry is deleted so that the compilation can replace it. Entries
+// are trusted as much as the directory holding them, because loaded code is
+// executed; corruption detection here covers storage faults, not tampering.
 func (e *engine) getCompiledModuleFromCache(module *wasm.Module) (cm *compiledModule, hit bool, err error) {
 	if e.fileCache == nil || module.IsHostModule {
 		return
 	}
 
 	// Check if the entries exist in the external cache.
-	var cached io.ReadCloser
-	cached, hit, err = e.fileCache.Get(fileCacheKey(module))
+	key := fileCacheKey(module)
+	cached, hit, err := e.fileCache.Get(key)
 	if !hit || err != nil {
-		return
+		return nil, false, nil
 	}
 
 	// Otherwise, we hit the cache on external cache.
 	// We retrieve *code structures from `cached`.
-	var staleCache bool
 	// Note: cached.Close is ensured to be called in deserializeCodes.
-	cm, staleCache, err = deserializeCompiledModule(e.wazeroVersion, cached)
-	if err != nil {
-		hit = false
-		return
-	} else if staleCache {
-		return nil, false, e.fileCache.Delete(fileCacheKey(module))
+	cm, staleCache, err := deserializeCompiledModule(e.wazeroVersion, cached)
+	if err == nil && !staleCache {
+		err = checkCompiledModule(module, cm)
+		if err == nil {
+			return cm, true, nil
+		}
+		cm.releaseExecutable()
 	}
-	return
+	_ = e.fileCache.Delete(key)
+	return nil, false, nil
 }
+
+// checkCompiledModule reports whether cm's function table fits module, so that
+// every function offset points inside the loaded executable.
+func checkCompiledModule(module *wasm.Module, cm *compiledModule) error {
+	if len(cm.functionOffsets) != len(module.CodeSection) {
+		return fmt.Errorf("compilationcache: %d functions cached for %d in the module",
+			len(cm.functionOffsets), len(module.CodeSection))
+	}
+	for i, offset := range cm.functionOffsets {
+		if offset < 0 || offset >= len(cm.executable) {
+			return fmt.Errorf("compilationcache: func[%d] offset %d outside the executable (len=%d)",
+				i, offset, len(cm.executable))
+		}
+	}
+	return nil
+}
+
+// releaseExecutable unmaps the native code of a compiled module that was
+// loaded but never used.
+func (cm *compiledModule) releaseExecutable() {
+	if len(cm.executable) > 0 {
+		_ = platform.MunmapCodeSegment(cm.executable)
+		cm.executable = nil
+	}
+}
+
+// maxCachedExecutableLen bounds the executable length read from a cache entry,
+// so that a corrupt length fails the read instead of mapping a huge segment.
+const maxCachedExecutableLen = 1 << 32
 
 var magic = []byte{'W', 'A', 'Z', 'E', 'V', 'O'}
 
@@ -238,8 +283,11 @@ func deserializeCompiledModule(wazeroVersion string, rc io.ReadCloser) (cm *comp
 		return
 	}
 
+	// Grow the offsets as they are read rather than trusting the count, so
+	// that a corrupt count fails at the end of the entry instead of
+	// allocating for it.
 	functionsNum := binary.LittleEndian.Uint32(header[len(header)-4:])
-	cm = &compiledModule{functionOffsets: make([]int, functionsNum), executables: &executables{}}
+	cm = &compiledModule{functionOffsets: make([]int, 0, min(functionsNum, 1<<16)), executables: &executables{}}
 
 	var eightBytes [8]byte
 	for i := uint32(0); i < functionsNum; i++ {
@@ -247,16 +295,32 @@ func deserializeCompiledModule(wazeroVersion string, rc io.ReadCloser) (cm *comp
 		var offset uint64
 		if offset, err = readUint64(reader, &eightBytes); err != nil {
 			err = fmt.Errorf("compilationcache: error reading func[%d] executable offset: %v", i, err)
-			return
+			return nil, false, err
 		}
-		cm.functionOffsets[i] = int(offset)
+		if offset >= maxCachedExecutableLen {
+			return nil, false, fmt.Errorf("compilationcache: func[%d] executable offset too large: %d", i, offset)
+		}
+		cm.functionOffsets = append(cm.functionOffsets, int(offset))
 	}
 
 	executableLen, err := readUint64(reader, &eightBytes)
 	if err != nil {
 		err = fmt.Errorf("compilationcache: error reading executable size: %v", err)
-		return
+		return nil, false, err
 	}
+	if executableLen > maxCachedExecutableLen {
+		return nil, false, fmt.Errorf("compilationcache: executable size too large: %d", executableLen)
+	}
+
+	// Unmap the executable when any later field fails to decode. Returns
+	// clear cm, so release through a separate reference.
+	loaded := cm
+	defer func() {
+		if err != nil || staleCache {
+			loaded.releaseExecutable()
+			cm = nil
+		}
+	}()
 
 	if executableLen > 0 {
 		executable, err := platform.MmapCodeSegment(int(executableLen))
@@ -264,6 +328,7 @@ func deserializeCompiledModule(wazeroVersion string, rc io.ReadCloser) (cm *comp
 			err = fmt.Errorf("compilationcache: error mmapping executable (len=%d): %v", executableLen, err)
 			return nil, false, err
 		}
+		cm.executable = executable
 
 		_, err = io.ReadFull(reader, executable)
 		if err != nil {
@@ -281,7 +346,6 @@ func deserializeCompiledModule(wazeroVersion string, rc io.ReadCloser) (cm *comp
 		if err = platform.MprotectCodeSegment(executable); err != nil {
 			return nil, false, err
 		}
-		cm.executable = executable
 	}
 
 	if _, err := io.ReadFull(reader, eightBytes[:1]); err != nil {
@@ -317,9 +381,11 @@ func deserializeCompiledModule(wazeroVersion string, rc io.ReadCloser) (cm *comp
 		// Treat old cache entries without try-table data as stale (trigger recompile).
 		return nil, true, nil
 	}
+	// As with the function offsets, grow the try-table and clause slices as
+	// they are read so that a corrupt count cannot force a large allocation.
 	tableLen := binary.LittleEndian.Uint32(eightBytes[:4])
 	if tableLen > 0 {
-		cm.tryTableInfo = make([]wazevoapi.TryTableInfo, tableLen)
+		cm.tryTableInfo = make([]wazevoapi.TryTableInfo, 0, min(tableLen, 1<<10))
 		for i := uint32(0); i < tableLen; i++ {
 			if _, err = io.ReadFull(reader, eightBytes[:5]); err != nil {
 				return nil, false, fmt.Errorf("compilationcache: error reading try_table[%d] header: %v", i, err)
@@ -330,21 +396,21 @@ func deserializeCompiledModule(wazeroVersion string, rc io.ReadCloser) (cm *comp
 				return nil, false, fmt.Errorf("compilationcache: error reading catch clause count for try_table[%d]: %v", i, err)
 			}
 			clauseCount := binary.LittleEndian.Uint32(eightBytes[:4])
-			clauses := make([]wazevoapi.CatchClauseInstance, clauseCount)
+			clauses := make([]wazevoapi.CatchClauseInstance, 0, min(clauseCount, 1<<10))
 			for j := uint32(0); j < clauseCount; j++ {
 				if _, err = io.ReadFull(reader, eightBytes[:5]); err != nil {
 					return nil, false, fmt.Errorf("compilationcache: error reading catch clause[%d][%d]: %v", i, j, err)
 				}
-				clauses[j] = wazevoapi.CatchClauseInstance{
+				clauses = append(clauses, wazevoapi.CatchClauseInstance{
 					Kind:     eightBytes[0],
 					TagIndex: binary.LittleEndian.Uint32(eightBytes[1:5]),
-				}
+				})
 			}
-			cm.tryTableInfo[i] = wazevoapi.TryTableInfo{
+			cm.tryTableInfo = append(cm.tryTableInfo, wazevoapi.TryTableInfo{
 				CatchClauses: clauses,
 				NumLocals:    numLocals,
 				ReuseLocals:  reuseLocals,
-			}
+			})
 		}
 	}
 	return
