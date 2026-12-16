@@ -169,6 +169,90 @@ func TestDecodeModule(t *testing.T) {
 		}, m)
 	})
 
+	t.Run("empty custom section at EOF", func(t *testing.T) {
+		input := append(append(Magic, version...),
+			wasm.SectionIDCustom, 0x04, // 4 bytes in this section
+			0x03, 'b', 'l', 'a')
+		for _, tc := range []struct {
+			name                string
+			dwarfEnabled        bool
+			storeCustomSections bool
+			expected            *wasm.Module
+		}{
+			{
+				name:                "stored",
+				storeCustomSections: true,
+				expected: &wasm.Module{
+					CustomSections: []*wasm.CustomSection{
+						{Name: "bla", Data: []byte{}},
+					},
+				},
+			},
+			{
+				name:         "dwarf enabled",
+				dwarfEnabled: true,
+				expected: &wasm.Module{
+					CustomSections: []*wasm.CustomSection{
+						{Name: "bla", Data: []byte{}},
+					},
+				},
+			},
+			{
+				name:     "skipped",
+				expected: &wasm.Module{},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				m, e := DecodeModule(input, api.CoreFeaturesV2, wasm.MemoryLimitPages, false, tc.dwarfEnabled, tc.storeCustomSections)
+				require.NoError(t, e)
+				if tc.dwarfEnabled {
+					require.NotNil(t, m.DWARFLines)
+					m.DWARFLines = nil
+				}
+				require.Equal(t, tc.expected, m)
+			})
+		}
+	})
+
+	t.Run("empty name custom section at EOF", func(t *testing.T) {
+		input := append(append(Magic, version...),
+			wasm.SectionIDCustom, 0x01, // 1 byte in this section
+			0x00)
+		m, e := DecodeModule(input, api.CoreFeaturesV2, wasm.MemoryLimitPages, false, false, true)
+		require.NoError(t, e)
+		require.Equal(t, &wasm.Module{
+			CustomSections: []*wasm.CustomSection{
+				{Name: "", Data: []byte{}},
+			},
+		}, m)
+	})
+
+	t.Run("empty custom section followed by another section", func(t *testing.T) {
+		input := append(append(Magic, version...),
+			wasm.SectionIDCustom, 0x04, // 4 bytes in this section
+			0x03, 'b', 'l', 'a',
+			wasm.SectionIDCustom, 0xf, // 15 bytes in this section
+			0x04, 'm', 'e', 'm', 'e',
+			1, 2, 3, 4, 5, 6, 7, 8, 9, 0)
+		m, e := DecodeModule(input, api.CoreFeaturesV2, wasm.MemoryLimitPages, false, false, true)
+		require.NoError(t, e)
+		require.Equal(t, &wasm.Module{
+			CustomSections: []*wasm.CustomSection{
+				{Name: "bla", Data: []byte{}},
+				{Name: "meme", Data: []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 0}},
+			},
+		}, m)
+	})
+
+	t.Run("truncated custom section payload", func(t *testing.T) {
+		input := append(append(Magic, version...),
+			wasm.SectionIDCustom, 0x08, // 8 bytes in this section, but only 6 follow
+			0x03, 'b', 'l', 'a',
+			1, 2)
+		_, e := DecodeModule(input, api.CoreFeaturesV2, wasm.MemoryLimitPages, false, false, true)
+		require.EqualError(t, e, "failed to read custom section name[bla]: unexpected EOF")
+	})
+
 	t.Run("skips custom section, but not name", func(t *testing.T) {
 		input := append(append(Magic, version...),
 			wasm.SectionIDCustom, 0xf, // 15 bytes in this section
