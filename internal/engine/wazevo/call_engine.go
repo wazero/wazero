@@ -203,7 +203,10 @@ func (c *callEngine) Call(ctx context.Context, params ...uint64) ([]uint64, erro
 	return paramResultSlice[:c.numberOfResults], nil
 }
 
-func (c *callEngine) addFrame(builder wasmdebug.ErrorBuilder, addr uintptr) (def api.FunctionDefinition, listener experimental.FunctionListener) {
+// addFrame finds the function at addr and returns its definition and listener.
+// When trace is set it also adds the frame, with its DWARF source lines, to
+// builder.
+func (c *callEngine) addFrame(builder wasmdebug.ErrorBuilder, addr uintptr, trace bool) (def api.FunctionDefinition, listener experimental.FunctionListener) {
 	eng := c.parent.parent.parent
 	cm := eng.compiledModuleOfAddr(addr)
 	if cm == nil {
@@ -229,12 +232,14 @@ func (c *callEngine) addFrame(builder wasmdebug.ErrorBuilder, addr uintptr) (def
 	if cm != nil {
 		index := cm.functionIndexOf(addr)
 		def = cm.module.FunctionDefinition(cm.module.ImportFunctionCount + index)
-		var sources []string
-		if dw := cm.module.DWARFLines; dw != nil {
-			sourceOffset := cm.getSourceOffset(addr)
-			sources = dw.Line(sourceOffset)
+		if trace {
+			var sources []string
+			if dw := cm.module.DWARFLines; dw != nil {
+				sourceOffset := cm.getSourceOffset(addr)
+				sources = dw.Line(sourceOffset)
+			}
+			builder.AddFrame(def.DebugName(), def.ParamTypes(), def.ResultTypes(), sources)
 		}
-		builder.AddFrame(def.DebugName(), def.ParamTypes(), def.ResultTypes(), sources)
 		if len(cm.listeners) > 0 {
 			listener = cm.listeners[index]
 		}
@@ -297,9 +302,12 @@ func (c *callEngine) callWithStack(ctx context.Context, paramResultStack []uint6
 			}
 
 			var listeners []listenerForAbort
+			// Walk the frames even for an exit error, so listeners still
+			// see Abort, but build the trace only when the error keeps it.
 			builder := wasmdebug.NewErrorBuilder()
+			trace := wasmdebug.TracesRecovered(r)
 			if c.execCtx.stackPointerBeforeGoCall != nil {
-				def, lsn := c.addFrame(builder, uintptr(unsafe.Pointer(c.execCtx.goCallReturnAddress)))
+				def, lsn := c.addFrame(builder, uintptr(unsafe.Pointer(c.execCtx.goCallReturnAddress)), trace)
 				if lsn != nil {
 					listeners = append(listeners, listenerForAbort{def, lsn})
 				}
@@ -311,7 +319,7 @@ func (c *callEngine) callWithStack(ctx context.Context, paramResultStack []uint6
 				)
 				if len(returnAddrs) > 1 {
 					for _, retAddr := range returnAddrs[:len(returnAddrs)-1] { // the last return addr is the trampoline, so we skip it.
-						def, lsn = c.addFrame(builder, retAddr)
+						def, lsn = c.addFrame(builder, retAddr, trace)
 						if lsn != nil {
 							listeners = append(listeners, listenerForAbort{def, lsn})
 						}
