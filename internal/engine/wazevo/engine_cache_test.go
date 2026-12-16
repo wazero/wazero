@@ -12,6 +12,7 @@ import (
 	"github.com/tetratelabs/wazero/internal/u32"
 	"github.com/tetratelabs/wazero/internal/u64"
 	"github.com/tetratelabs/wazero/internal/wasm"
+	"github.com/tetratelabs/wazero/internal/wasmdebug"
 )
 
 var testVersion = "0.0.1"
@@ -341,4 +342,15 @@ func Test_fileCacheKey(t *testing.T) {
 	result := fileCacheKey(m)
 	require.Equal(t, original, m.ID)
 	require.NotEqual(t, original, result)
+}
+
+// Test_fileCacheKey_debugInfo verifies that debug info picks a different file
+// cache key, and that the debug off key does not change, so that existing
+// entries stay usable.
+func Test_fileCacheKey_debugInfo(t *testing.T) {
+	off := &wasm.Module{ID: wasm.ModuleID{1}}
+	on := &wasm.Module{ID: wasm.ModuleID{1}, DWARFLines: &wasmdebug.DWARFLines{}}
+	require.NotEqual(t, fileCacheKey(off), fileCacheKey(on))
+	require.Equal(t, fileCacheKey(off), fileCacheKey(&wasm.Module{ID: wasm.ModuleID{1}}))
+	require.Equal(t, fileCacheKey(on), fileCacheKey(&wasm.Module{ID: wasm.ModuleID{1}, DWARFLines: &wasmdebug.DWARFLines{}}))
 }

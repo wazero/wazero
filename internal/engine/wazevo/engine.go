@@ -33,7 +33,7 @@ type (
 	engine struct {
 		wazeroVersion   string
 		fileCache       filecache.Cache
-		compiledModules map[wasm.ModuleID]*compiledModuleWithCount
+		compiledModules map[compiledModuleKey]*compiledModuleWithCount
 		// sortedCompiledModules is a list of compiled modules sorted by the initial address of the executable.
 		sortedCompiledModules []*compiledModule
 		mux                   sync.RWMutex
@@ -131,7 +131,7 @@ func NewEngine(ctx context.Context, _ api.CoreFeatures, fc filecache.Cache) wasm
 	machine := newMachine()
 	be := backend.NewCompiler(ctx, machine, ssa.NewBuilder())
 	e := &engine{
-		compiledModules: make(map[wasm.ModuleID]*compiledModuleWithCount),
+		compiledModules: make(map[compiledModuleKey]*compiledModuleWithCount),
 		setFinalizer:    runtime.SetFinalizer,
 		machine:         machine,
 		be:              be,
@@ -248,7 +248,7 @@ func (e *engine) compileModule(ctx context.Context, module *wasm.Module, listene
 		return nil, err
 	}
 
-	needSourceInfo := module.DWARFLines != nil
+	needSourceInfo := hasDebugInfo(module)
 
 	ssaBuilder := ssa.NewBuilder()
 	be := backend.NewCompiler(ctx, machine, ssaBuilder)
@@ -453,7 +453,7 @@ func (r *engineRelocator) appendFunction(
 	r.totalSize = (r.totalSize + 15) &^ 15
 	cm.functionOffsets[fnum] = r.totalSize
 
-	needSourceInfo := module.DWARFLines != nil
+	needSourceInfo := hasDebugInfo(module)
 	if needSourceInfo {
 		// At the beginning of the function, we add the offset of the function body so that
 		// we can resolve the source location of the call site of before listener call.
@@ -663,7 +663,8 @@ func (e *engine) CompiledModuleCount() uint32 {
 func (e *engine) DeleteCompiledModule(m *wasm.Module) {
 	e.mux.Lock()
 	defer e.mux.Unlock()
-	cm, ok := e.compiledModules[m.ID]
+	key := cacheKeyOf(m)
+	cm, ok := e.compiledModules[key]
 	if !ok {
 		return
 	}
@@ -674,7 +675,7 @@ func (e *engine) DeleteCompiledModule(m *wasm.Module) {
 	if len(cm.executable) > 0 {
 		e.deleteCompiledModuleFromSortedList(cm.compiledModule)
 	}
-	delete(e.compiledModules, m.ID)
+	delete(e.compiledModules, key)
 }
 
 func (e *engine) addCompiledModuleToSortedList(cm *compiledModule) {

@@ -24,9 +24,37 @@ import (
 
 var crc = crc32.MakeTable(crc32.Castagnoli)
 
+// compiledModuleKey identifies a compiled module in the in-memory cache.
+//
+// The debug info setting is part of the key because it changes the compiled
+// output (the source map) and the module the entry keeps (DWARFLines). Without
+// it, runtimes sharing an engine through a wazero.CompilationCache would reuse
+// a module compiled under the other setting and lose or misplace the source
+// lines in traces.
+type compiledModuleKey struct {
+	id        wasm.ModuleID
+	debugInfo bool
+}
+
+// hasDebugInfo reports whether m is compiled with source information. The
+// decoder only reads DWARF when the runtime enables debug info, so
+// DWARFLines is non-nil exactly when both the setting and the module call for
+// it. A module without DWARF compiles identically either way.
+func hasDebugInfo(m *wasm.Module) bool {
+	return m.DWARFLines != nil
+}
+
+func cacheKeyOf(m *wasm.Module) compiledModuleKey {
+	return compiledModuleKey{id: m.ID, debugInfo: hasDebugInfo(m)}
+}
+
 // fileCacheKey returns a key for the file cache.
 // In order to avoid collisions with the existing compiler, we do not use m.ID directly,
 // but instead we rehash it with magic.
+//
+// Entries compiled with debug info carry a source map, so they get a key apart
+// from entries compiled without it. The debug off key is unchanged, which keeps
+// existing entries usable.
 func fileCacheKey(m *wasm.Module) (ret filecache.Key) {
 	s := sha256.New()
 	s.Write(m.ID[:])
@@ -37,6 +65,9 @@ func fileCacheKey(m *wasm.Module) (ret filecache.Key) {
 	// Reuse the `ret` buffer to write the first 8 bytes of the CPU features so that we can avoid the allocation.
 	binary.LittleEndian.PutUint64(ret[:8], cpu)
 	s.Write(ret[:8])
+	if hasDebugInfo(m) {
+		s.Write(debugInfoKeyTag)
+	}
 	// Finally, write the hash to the ret buffer.
 	s.Sum(ret[:0])
 	return
@@ -94,11 +125,11 @@ func (e *engine) getCompiledModule(module *wasm.Module, listeners []experimental
 func (e *engine) addCompiledModuleToMemory(m *wasm.Module, cm *compiledModule) *compiledModule {
 	e.mux.Lock()
 	defer e.mux.Unlock()
-	if c, ok := e.compiledModules[m.ID]; ok {
+	if c, ok := e.compiledModules[cacheKeyOf(m)]; ok {
 		c.refCount++
 		return c.compiledModule
 	}
-	e.compiledModules[m.ID] = &compiledModuleWithCount{compiledModule: cm, refCount: 1}
+	e.compiledModules[cacheKeyOf(m)] = &compiledModuleWithCount{compiledModule: cm, refCount: 1}
 	if len(cm.executable) > 0 {
 		e.addCompiledModuleToSortedList(cm)
 	}
@@ -109,7 +140,7 @@ func (e *engine) getCompiledModuleFromMemory(module *wasm.Module, increaseRefCou
 	e.mux.Lock()
 	defer e.mux.Unlock()
 
-	cmWithCount, ok := e.compiledModules[module.ID]
+	cmWithCount, ok := e.compiledModules[cacheKeyOf(module)]
 	if ok {
 		cm = cmWithCount.compiledModule
 		if increaseRefCount {
@@ -193,6 +224,10 @@ func (cm *compiledModule) releaseExecutable() {
 const maxCachedExecutableLen = 1 << 32
 
 var magic = []byte{'W', 'A', 'Z', 'E', 'V', 'O'}
+
+// debugInfoKeyTag is hashed into the file cache key of a module compiled with
+// debug info.
+var debugInfoKeyTag = []byte("debuginfo")
 
 func serializeCompiledModule(wazeroVersion string, cm *compiledModule) io.Reader {
 	buf := bytes.NewBuffer(nil)

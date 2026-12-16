@@ -10,6 +10,7 @@ import (
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/internal/testing/require"
 	"github.com/tetratelabs/wazero/internal/wasm"
+	"github.com/tetratelabs/wazero/internal/wasmdebug"
 )
 
 type arbitrary struct{}
@@ -402,7 +403,7 @@ func TestInterpreter_Compile(t *testing.T) {
 		require.EqualError(t, err, "handling instruction: apply stack failed for call: reading immediates: EOF")
 
 		// On the compilation failure, all the compiled functions including succeeded ones must be released.
-		_, ok := e.compiledFunctions[errModule.ID]
+		_, ok := e.compiledFunctions[cacheKeyOf(errModule)]
 		require.False(t, ok)
 	})
 	t.Run("ok", func(t *testing.T) {
@@ -422,11 +423,11 @@ func TestInterpreter_Compile(t *testing.T) {
 		err := e.CompileModule(testCtx, okModule, nil, false)
 		require.NoError(t, err)
 
-		compiled, ok := e.compiledFunctions[okModule.ID]
+		compiled, ok := e.compiledFunctions[cacheKeyOf(okModule)]
 		require.True(t, ok)
 		require.Equal(t, len(okModule.FunctionSection), len(compiled.funcs))
 
-		_, ok = e.compiledFunctions[okModule.ID]
+		_, ok = e.compiledFunctions[cacheKeyOf(okModule)]
 		require.True(t, ok)
 	})
 }
@@ -469,13 +470,13 @@ func TestEngine_WasmModulesShareCompiledFunctions(t *testing.T) {
 	err := e.CompileModule(ctx, m, nil, false)
 	require.NoError(t, err)
 
-	cf1, ok := e.compiledFunctions[m.ID]
+	cf1, ok := e.compiledFunctions[cacheKeyOf(m)]
 	require.True(t, ok)
 	require.Equal(t, 1, cf1.refCount)
 
 	err = e.CompileModule(ctx, m, nil, false)
 	require.NoError(t, err)
-	cf2, ok := e.compiledFunctions[m.ID]
+	cf2, ok := e.compiledFunctions[cacheKeyOf(m)]
 	require.True(t, ok)
 	require.Equal(t, 2, cf2.refCount)
 	require.Equal(t, cf1, cf2)
@@ -483,13 +484,55 @@ func TestEngine_WasmModulesShareCompiledFunctions(t *testing.T) {
 	// Closing one of the compiled modules should decrease the ref count
 	// but not remove the compiled module from the engine.
 	e.DeleteCompiledModule(m)
-	cf3, ok := e.compiledFunctions[m.ID]
+	cf3, ok := e.compiledFunctions[cacheKeyOf(m)]
 	require.True(t, ok)
 	require.Equal(t, 1, cf3.refCount)
 	require.Equal(t, cf1, cf3)
 
 	// Closing the last compiled module should remove it from the engine.
 	e.DeleteCompiledModule(m)
-	_, ok = e.compiledFunctions[m.ID]
+	_, ok = e.compiledFunctions[cacheKeyOf(m)]
 	require.False(t, ok)
+}
+
+// TestEngine_DebugInfoModulesDoNotShareCompiledFunctions verifies that one
+// engine keeps compiled functions per debug info setting, each with its own ref
+// count, and that deleting and closing release them independently.
+func TestEngine_DebugInfoModulesDoNotShareCompiledFunctions(t *testing.T) {
+	ctx := context.Background()
+	e := NewEngine(ctx, 0, nil).(*engine)
+
+	newModule := func(debugInfo bool) *wasm.Module {
+		m := &wasm.Module{
+			TypeSection:     []wasm.FunctionType{{}},
+			FunctionSection: []wasm.Index{0},
+			CodeSection:     []wasm.Code{{Body: []byte{wasm.OpcodeEnd}}},
+			ID:              wasm.ModuleID{0xdb},
+		}
+		if debugInfo {
+			m.DWARFLines = &wasmdebug.DWARFLines{}
+		}
+		return m
+	}
+	off, on := newModule(false), newModule(true)
+
+	require.NoError(t, e.CompileModule(ctx, off, nil, false))
+	require.NoError(t, e.CompileModule(ctx, on, nil, false))
+	require.NoError(t, e.CompileModule(ctx, on, nil, false))
+	require.Equal(t, uint32(2), e.CompiledModuleCount())
+	require.Equal(t, 1, e.compiledFunctions[cacheKeyOf(off)].refCount)
+	require.Equal(t, 2, e.compiledFunctions[cacheKeyOf(on)].refCount)
+
+	e.DeleteCompiledModule(off)
+	require.Equal(t, uint32(1), e.CompiledModuleCount())
+	e.DeleteCompiledModule(on)
+	require.Equal(t, 1, e.compiledFunctions[cacheKeyOf(on)].refCount)
+	e.DeleteCompiledModule(on)
+	require.Equal(t, uint32(0), e.CompiledModuleCount())
+
+	e.DeleteCompiledModule(on)
+	require.NoError(t, e.CompileModule(ctx, off, nil, false))
+	require.NoError(t, e.CompileModule(ctx, on, nil, false))
+	require.NoError(t, e.Close())
+	require.Equal(t, uint32(0), e.CompiledModuleCount())
 }

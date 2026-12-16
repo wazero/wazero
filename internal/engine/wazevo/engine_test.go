@@ -12,6 +12,7 @@ import (
 	"github.com/tetratelabs/wazero/internal/platform"
 	"github.com/tetratelabs/wazero/internal/testing/require"
 	"github.com/tetratelabs/wazero/internal/wasm"
+	"github.com/tetratelabs/wazero/internal/wasmdebug"
 )
 
 func Test_sharedFunctionsFinalizer(t *testing.T) {
@@ -258,13 +259,13 @@ func TestEngine_WasmModulesShareCompiledModule(t *testing.T) {
 	err := e.CompileModule(ctx, m, nil, false)
 	require.NoError(t, err)
 
-	cm1, ok := e.compiledModules[m.ID]
+	cm1, ok := e.compiledModules[cacheKeyOf(m)]
 	require.True(t, ok)
 	require.Equal(t, 1, cm1.refCount)
 
 	err = e.CompileModule(ctx, m, nil, false)
 	require.NoError(t, err)
-	cm2, ok := e.compiledModules[m.ID]
+	cm2, ok := e.compiledModules[cacheKeyOf(m)]
 	require.True(t, ok)
 	require.Equal(t, 2, cm2.refCount)
 	require.Equal(t, cm1, cm2)
@@ -272,13 +273,65 @@ func TestEngine_WasmModulesShareCompiledModule(t *testing.T) {
 	// Closing one of the compiled modules should decrease the ref count
 	// but not remove the compiled module from the engine.
 	e.DeleteCompiledModule(m)
-	cm3, ok := e.compiledModules[m.ID]
+	cm3, ok := e.compiledModules[cacheKeyOf(m)]
 	require.True(t, ok)
 	require.Equal(t, 1, cm3.refCount)
 	require.Equal(t, cm1, cm3)
 
 	// Closing the last compiled module should remove it from the engine.
 	e.DeleteCompiledModule(m)
-	_, ok = e.compiledModules[m.ID]
+	_, ok = e.compiledModules[cacheKeyOf(m)]
 	require.False(t, ok)
+}
+
+// TestEngine_DebugInfoModulesDoNotShareCompiledModule verifies that one engine
+// keeps a compiled module per debug info setting, each with its own ref count,
+// and that deleting and closing release them independently.
+func TestEngine_DebugInfoModulesDoNotShareCompiledModule(t *testing.T) {
+	ctx := context.Background()
+	e := NewEngine(ctx, 0, nil).(*engine)
+
+	newModule := func(debugInfo bool) *wasm.Module {
+		m := &wasm.Module{
+			TypeSection:     []wasm.FunctionType{{}},
+			FunctionSection: []wasm.Index{0},
+			CodeSection:     []wasm.Code{{Body: []byte{wasm.OpcodeEnd}}},
+			ID:              wasm.ModuleID{0xdb},
+		}
+		if debugInfo {
+			m.DWARFLines = &wasmdebug.DWARFLines{}
+		}
+		return m
+	}
+	off, on := newModule(false), newModule(true)
+
+	require.NoError(t, e.CompileModule(ctx, off, nil, false))
+	require.NoError(t, e.CompileModule(ctx, on, nil, false))
+	require.NoError(t, e.CompileModule(ctx, on, nil, false))
+	require.Equal(t, uint32(2), e.CompiledModuleCount())
+
+	cmOff, ok := e.getCompiledModuleFromMemory(off, false)
+	require.True(t, ok)
+	cmOn, ok := e.getCompiledModuleFromMemory(on, false)
+	require.True(t, ok)
+	require.True(t, cmOff != cmOn)
+	require.Same(t, off, cmOff.module)
+	require.Same(t, on, cmOn.module)
+	require.Equal(t, 1, e.compiledModules[cacheKeyOf(off)].refCount)
+	require.Equal(t, 2, e.compiledModules[cacheKeyOf(on)].refCount)
+
+	// Deleting a debug off module leaves the debug on one in place.
+	e.DeleteCompiledModule(off)
+	require.Equal(t, uint32(1), e.CompiledModuleCount())
+	e.DeleteCompiledModule(on)
+	require.Equal(t, 1, e.compiledModules[cacheKeyOf(on)].refCount)
+	e.DeleteCompiledModule(on)
+	require.Equal(t, uint32(0), e.CompiledModuleCount())
+
+	// Deleting again is a no-op, and Close drops what remains.
+	e.DeleteCompiledModule(on)
+	require.NoError(t, e.CompileModule(ctx, off, nil, false))
+	require.NoError(t, e.CompileModule(ctx, on, nil, false))
+	require.NoError(t, e.Close())
+	require.Equal(t, uint32(0), e.CompiledModuleCount())
 }
