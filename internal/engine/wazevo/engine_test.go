@@ -8,6 +8,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/experimental"
 	"github.com/tetratelabs/wazero/internal/platform"
 	"github.com/tetratelabs/wazero/internal/testing/require"
@@ -334,4 +335,43 @@ func TestEngine_DebugInfoModulesDoNotShareCompiledModule(t *testing.T) {
 	require.NoError(t, e.CompileModule(ctx, on, nil, false))
 	require.NoError(t, e.Close())
 	require.Equal(t, uint32(0), e.CompiledModuleCount())
+}
+
+// TestEngine_SourceMapNeedsDWARFOrListener verifies that a debug info module
+// records its source map only when a reader exists: DWARF line data for trap
+// traces, or listeners for SourceOffsetForPC.
+func TestEngine_SourceMapNeedsDWARFOrListener(t *testing.T) {
+	ctx := context.Background()
+	newModule := func(id byte, sections wasmdebug.Sections) *wasm.Module {
+		return &wasm.Module{
+			TypeSection:     []wasm.FunctionType{{}},
+			FunctionSection: []wasm.Index{0},
+			CodeSection:     []wasm.Code{{Body: []byte{wasm.OpcodeEnd}}},
+			ID:              wasm.ModuleID{id},
+			DWARFLines:      wasmdebug.NewDWARFLines(sections),
+		}
+	}
+	withDWARF := wasmdebug.Sections{Info: []byte{1}, Line: []byte{1}}
+	listener := experimental.FunctionListenerFunc(func(context.Context, api.Module, api.FunctionDefinition, []uint64, experimental.StackIterator) {})
+
+	for _, tc := range []struct {
+		name      string
+		sections  wasmdebug.Sections
+		listeners []experimental.FunctionListener
+		expected  bool
+	}{
+		{name: "no DWARF", expected: false},
+		{name: "DWARF", sections: withDWARF, expected: true},
+		{name: "listener", listeners: []experimental.FunctionListener{listener}, expected: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := NewEngine(ctx, 0, nil).(*engine)
+			defer e.Close()
+			m := newModule(0xdc, tc.sections)
+			require.NoError(t, e.CompileModule(ctx, m, tc.listeners, false))
+			cm, ok := e.getCompiledModuleFromMemory(m, false)
+			require.True(t, ok)
+			require.Equal(t, tc.expected, len(cm.sourceMap.executableOffsets) > 0)
+		})
+	}
 }

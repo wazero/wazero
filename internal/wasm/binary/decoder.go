@@ -2,7 +2,6 @@ package binary
 
 import (
 	"bytes"
-	"debug/dwarf"
 	"errors"
 	"fmt"
 	"io"
@@ -162,9 +161,11 @@ func DecodeModule(
 		}
 	}
 
+	// Keep the DWARF sections for parsing when a trace first needs lines.
 	if dwarfEnabled {
-		d, _ := dwarf.New(abbrev, nil, nil, info, line, nil, ranges, str)
-		m.DWARFLines = wasmdebug.NewDWARFLines(d)
+		m.DWARFLines = wasmdebug.NewDWARFLines(wasmdebug.Sections{
+			Info: info, Line: line, Str: str, Abbrev: abbrev, Ranges: ranges,
+		})
 	}
 
 	functionCount, codeCount := m.SectionElementCount(wasm.SectionIDFunction), m.SectionElementCount(wasm.SectionIDCode)

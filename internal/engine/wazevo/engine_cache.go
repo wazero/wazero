@@ -44,6 +44,18 @@ func hasDebugInfo(m *wasm.Module) bool {
 	return m.DWARFLines != nil
 }
 
+// needSourceMap reports whether compiling m records the source map from
+// machine code to Wasm binary offsets. Only two readers use it: trap traces,
+// which look the offsets up in DWARF line data, and listeners, which read them
+// through experimental.InternalFunction.SourceOffsetForPC. A module without
+// DWARF data compiled without listeners would keep a map nothing reads (about
+// a megabyte for a large binary), so it skips the map. The result is fixed by
+// the compiled module key: the module ID hashes whether listeners are
+// attached, and the key's debug info bit decides whether DWARFLines exists.
+func needSourceMap(m *wasm.Module, withListener bool) bool {
+	return hasDebugInfo(m) && (withListener || m.DWARFLines.HasData())
+}
+
 func cacheKeyOf(m *wasm.Module) compiledModuleKey {
 	return compiledModuleKey{id: m.ID, debugInfo: hasDebugInfo(m)}
 }

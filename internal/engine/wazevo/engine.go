@@ -248,7 +248,9 @@ func (e *engine) compileModule(ctx context.Context, module *wasm.Module, listene
 		return nil, err
 	}
 
-	needSourceInfo := hasDebugInfo(module)
+	// Record the source map only when DWARF lines or listeners read it.
+	needSourceInfo := needSourceMap(module, withListener)
+	relocator.needSourceInfo = needSourceInfo
 
 	ssaBuilder := ssa.NewBuilder()
 	be := backend.NewCompiler(ctx, machine, ssaBuilder)
@@ -420,6 +422,8 @@ type engineRelocator struct {
 	trampolineInterval          int
 	callTrampolineIslandSize    int
 	callTrampolineIslandOffsets []int // Holds the offsets of trampoline islands.
+	// needSourceInfo is set when the compiled module records its source map.
+	needSourceInfo bool
 }
 
 func newEngineRelocator(
@@ -453,8 +457,7 @@ func (r *engineRelocator) appendFunction(
 	r.totalSize = (r.totalSize + 15) &^ 15
 	cm.functionOffsets[fnum] = r.totalSize
 
-	needSourceInfo := hasDebugInfo(module)
-	if needSourceInfo {
+	if r.needSourceInfo {
 		// At the beginning of the function, we add the offset of the function body so that
 		// we can resolve the source location of the call site of before listener call.
 		cm.sourceMap.executableOffsets = append(cm.sourceMap.executableOffsets, uintptr(r.totalSize))
