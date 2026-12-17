@@ -256,6 +256,16 @@ func TestDecodeModule_Errors(t *testing.T) {
 			expectedErr: `invalid section order`,
 		},
 		{
+			name: "ref-typed local overruns the body size",
+			input: append(append(Magic, version...),
+				wasm.SectionIDType, 4, 1, 0x60, 0, 0,
+				wasm.SectionIDFunction, 2, 1, 0,
+				// body size 3, one local entry of type 0x63 whose heap type byte is past body size
+				wasm.SectionIDCode, 6, 1, 3, 1, 1, 0x63, 0x70,
+			),
+			expectedErr: "section code: read 0-th code segment: EOF",
+		},
+		{
 			name: "redundant name section",
 			input: append(append(Magic, version...),
 				wasm.SectionIDCustom, 0x09, // 9 bytes in this section
