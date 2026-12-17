@@ -360,6 +360,7 @@ func TestModule_Validate_Errors(t *testing.T) {
 	tests := []struct {
 		name        string
 		input       *Module
+		features    api.CoreFeatures
 		expectedErr string
 	}{
 		{
@@ -372,13 +373,40 @@ func TestModule_Validate_Errors(t *testing.T) {
 			},
 			expectedErr: "invalid start function: func[0] has an invalid type",
 		},
+		{
+			name: "function calls a later function with an invalid type index",
+			input: &Module{
+				TypeSection:     []FunctionType{{}},
+				FunctionSection: []uint32{0, 99},
+				CodeSection: []Code{
+					{Body: []byte{OpcodeCall, 1, OpcodeEnd}},
+					{Body: []byte{OpcodeEnd}},
+				},
+			},
+			expectedErr: "invalid function[1]: type section index 99 out of range",
+		},
+		{
+			name: "function throws a tag with an invalid type index",
+			input: &Module{
+				TypeSection:     []FunctionType{{}},
+				FunctionSection: []uint32{0},
+				TagSection:      []Tag{{Type: 99}},
+				CodeSection:     []Code{{Body: []byte{OpcodeThrow, 0, OpcodeEnd}}},
+			},
+			features:    api.CoreFeaturesV2 | experimental.CoreFeaturesExceptionHandling,
+			expectedErr: "tag[0] type index out of range",
+		},
 	}
 
 	for _, tt := range tests {
 		tc := tt
 
 		t.Run(tc.name, func(t *testing.T) {
-			err := tc.input.Validate(api.CoreFeaturesV1)
+			features := tc.features
+			if features == 0 {
+				features = api.CoreFeaturesV1
+			}
+			err := tc.input.Validate(features)
 			require.EqualError(t, err, tc.expectedErr)
 		})
 	}

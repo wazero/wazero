@@ -317,6 +317,10 @@ func (m *Module) Validate(enabledFeatures api.CoreFeatures) error {
 		return err
 	}
 
+	if err = m.validateTagSection(); err != nil {
+		return err
+	}
+
 	if m.CodeSection != nil {
 		if err = m.validateFunctions(enabledFeatures, functions, globals, memory, tables, tags, MaximumFunctionIndex); err != nil {
 			return err
@@ -328,10 +332,6 @@ func (m *Module) Validate(enabledFeatures api.CoreFeatures) error {
 	}
 
 	if err = m.validateDataCountSection(); err != nil {
-		return err
-	}
-
-	if err = m.validateTagSection(); err != nil {
 		return err
 	}
 	return nil
@@ -446,15 +446,20 @@ func (m *Module) validateFunctions(enabledFeatures api.CoreFeatures, functions [
 		return err
 	}
 
+	// Check every function's type index first: a body can refer to a function
+	// that comes later, and its type index must already be known to be valid.
+	for idx, typeIndex := range m.FunctionSection {
+		if typeIndex >= typeCount {
+			return fmt.Errorf("invalid %s: type section index %d out of range", m.funcDesc(SectionIDFunction, Index(idx)), typeIndex)
+		}
+	}
+
 	// Create bytes.Reader once as it causes allocation, and
 	// we frequently need it (e.g. on every If instruction).
 	br := bytes.NewReader(nil)
 	// Also, we reuse the stacks across multiple function validations to reduce allocations.
 	vs := &stacks{}
-	for idx, typeIndex := range m.FunctionSection {
-		if typeIndex >= typeCount {
-			return fmt.Errorf("invalid %s: type section index %d out of range", m.funcDesc(SectionIDFunction, Index(idx)), typeIndex)
-		}
+	for idx := range m.FunctionSection {
 		c := &m.CodeSection[idx]
 		if c.GoFunc != nil {
 			continue
