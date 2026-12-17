@@ -31,7 +31,7 @@ func TestEngine_CompiledModuleCount(t *testing.T) {
 	e, ok := NewEngine(ctx, api.CoreFeaturesV1, nil).(*engine)
 	require.True(t, ok)
 	require.Equal(t, uint32(0), e.CompiledModuleCount())
-	e.compiledModules[wasm.ModuleID{}] = &compiledModuleWithCount{compiledModule: &compiledModule{}, refCount: 1}
+	e.compiledModules[compiledModuleKey{}] = &compiledModuleWithCount{compiledModule: &compiledModule{}, refCount: 1}
 	require.Equal(t, uint32(1), e.CompiledModuleCount())
 }
 
@@ -81,4 +81,5 @@ func Test_ExecutionContextOffsets(t *testing.T) {
 	require.Equal(t, wazevoapi.Offset(unsafe.Offsetof(execCtx.exceptionParamsPtr)), wazevoapi.ExecutionContextOffsetExceptionParamsPtr)
 	require.Equal(t, wazevoapi.Offset(unsafe.Offsetof(execCtx.caughtExceptionClauseIdx)), wazevoapi.ExecutionContextOffsetCaughtExceptionClauseIdx)
 	require.Equal(t, wazevoapi.Offset(unsafe.Offsetof(execCtx.localsSaveAreaPtr)), wazevoapi.ExecutionContextOffsetLocalsSaveAreaPtr)
+	require.Equal(t, wazevoapi.Offset(unsafe.Offsetof(execCtx.checkModuleExitCodeCountdown)), wazevoapi.ExecutionContextOffsetCheckModuleExitCodeCountdown)
 }

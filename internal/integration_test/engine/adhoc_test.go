@@ -60,6 +60,7 @@ var tests = map[string]testCase{
 	"module memory":                                                    {f: testModuleMemory},
 	"two indirection to host":                                          {f: testTwoIndirection},
 	"before listener globals":                                          {f: testBeforeListenerGlobals},
+	"abort listeners on a host panic":                                  {f: testAbortListenersOnHostPanic},
 	"before listener stack iterator":                                   {f: testBeforeListenerStackIterator},
 	"before listener stack iterator offsets":                           {f: testListenerStackIteratorOffset},
 	"many params many results / doubler":                               {f: testManyParamsResultsDoubler},
@@ -1392,6 +1393,80 @@ func testBeforeListenerGlobals(t *testing.T, r wazero.Runtime) {
 	_, err = f.Call(ctx)
 	require.NoError(t, err)
 	require.True(t, len(expectedGlobals) == 0)
+}
+
+// embedderExitError is an embedder's own exit type, which wazero treats as
+// *sys.ExitError because it has the same ExitCode method.
+type embedderExitError struct{ code uint32 }
+
+func (e *embedderExitError) Error() string    { return "exit " + strconv.Itoa(int(e.code)) }
+func (e *embedderExitError) ExitCode() uint32 { return e.code }
+
+// testAbortListenersOnHostPanic checks that a host panic aborts every guest
+// frame's listener, that an exit error returns unwrapped, which lets the
+// engines skip building its trace, and that any other panic keeps the trace.
+func testAbortListenersOnHostPanic(t *testing.T, r wazero.Runtime) {
+	var panicValue any
+	host, err := r.NewHostModuleBuilder("host").
+		NewFunctionBuilder().
+		WithFunc(func(context.Context, api.Module) { panic(panicValue) }).
+		Export("fail").
+		Instantiate(testCtx)
+	require.NoError(t, err)
+	defer host.Close(testCtx)
+
+	// outer calls inner, which calls the host function.
+	var aborts []string
+	var abortErrs []error
+	listener := &fnListener{
+		abortFn: func(_ context.Context, _ api.Module, def api.FunctionDefinition, err any) {
+			aborts = append(aborts, def.DebugName())
+			abortErrs = append(abortErrs, err.(error))
+		},
+	}
+	ctx := experimental.WithFunctionListenerFactory(testCtx, listener)
+	inst, err := r.Instantiate(ctx, binaryencoding.EncodeModule(&wasm.Module{
+		TypeSection: []wasm.FunctionType{{}},
+		ImportSection: []wasm.Import{
+			{Module: "host", Name: "fail", Type: wasm.ExternTypeFunc, DescFunc: 0},
+		},
+		FunctionSection: []wasm.Index{0, 0},
+		CodeSection: []wasm.Code{
+			{Body: []byte{wasm.OpcodeCall, 0, wasm.OpcodeEnd}},
+			{Body: []byte{wasm.OpcodeCall, 1, wasm.OpcodeEnd}},
+		},
+		ExportSection: []wasm.Export{{Name: "outer", Type: wasm.ExternTypeFunc, Index: 2}},
+		NameSection: &wasm.NameSection{
+			ModuleName:    "guest",
+			FunctionNames: wasm.NameMap{{Index: 1, Name: "inner"}, {Index: 2, Name: "outer"}},
+		},
+	}))
+	require.NoError(t, err)
+	defer inst.Close(testCtx)
+	outer := inst.ExportedFunction("outer")
+
+	// An exit error, wazero's or the embedder's, comes back as the same
+	// value, and both frames abort.
+	for _, exitErr := range []error{sys.NewExitError(3), &embedderExitError{code: 4}} {
+		aborts, abortErrs = nil, nil
+		panicValue = exitErr
+		_, err = outer.Call(testCtx)
+		require.Equal(t, exitErr, err)
+		require.Equal(t, []string{"guest.inner", "guest.outer"}, aborts)
+		for _, abortErr := range abortErrs {
+			require.Equal(t, exitErr, abortErr)
+		}
+	}
+
+	// Any other panic is wrapped with the trace of both frames.
+	aborts, abortErrs = nil, nil
+	panicValue = errors.New("boom")
+	_, err = outer.Call(testCtx)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "boom (recovered by wazero)\nwasm stack trace:")
+	require.Contains(t, err.Error(), "guest.inner()")
+	require.Contains(t, err.Error(), "guest.outer()")
+	require.Equal(t, []string{"guest.inner", "guest.outer"}, aborts)
 }
 
 // testBeforeListenerStackIterator tests that the StackIterator provided by the Engine to the Before hook

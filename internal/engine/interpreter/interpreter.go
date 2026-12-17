@@ -33,17 +33,35 @@ type compiledFunctionWithCount struct {
 	refCount int
 }
 
+// compiledFunctionKey identifies the compiled functions of a module.
+//
+// The debug info setting is part of the key because it decides whether the
+// functions record wasm binary offsets for source lines. Without it, runtimes
+// sharing an engine through a wazero.CompilationCache would reuse functions
+// compiled under the other setting and lose the source lines in traces.
+type compiledFunctionKey struct {
+	id        wasm.ModuleID
+	debugInfo bool
+}
+
+// cacheKeyOf returns the key of m. DWARFLines is non-nil exactly when the
+// runtime enables debug info and the module carries DWARF, which is also when
+// compilation records source offsets.
+func cacheKeyOf(m *wasm.Module) compiledFunctionKey {
+	return compiledFunctionKey{id: m.ID, debugInfo: m.DWARFLines != nil}
+}
+
 // engine is an interpreter implementation of wasm.Engine
 type engine struct {
 	enabledFeatures   api.CoreFeatures
-	compiledFunctions map[wasm.ModuleID]*compiledFunctionWithCount // guarded by mutex.
+	compiledFunctions map[compiledFunctionKey]*compiledFunctionWithCount // guarded by mutex.
 	mux               sync.Mutex
 }
 
 func NewEngine(_ context.Context, enabledFeatures api.CoreFeatures, _ filecache.Cache) wasm.Engine {
 	return &engine{
 		enabledFeatures:   enabledFeatures,
-		compiledFunctions: map[wasm.ModuleID]*compiledFunctionWithCount{},
+		compiledFunctions: map[compiledFunctionKey]*compiledFunctionWithCount{},
 	}
 }
 
@@ -70,7 +88,8 @@ func (e *engine) DeleteCompiledModule(m *wasm.Module) {
 func (e *engine) deleteCompiledFunctions(module *wasm.Module) {
 	e.mux.Lock()
 	defer e.mux.Unlock()
-	cf, ok := e.compiledFunctions[module.ID]
+	key := cacheKeyOf(module)
+	cf, ok := e.compiledFunctions[key]
 	if !ok {
 		return
 	}
@@ -78,23 +97,23 @@ func (e *engine) deleteCompiledFunctions(module *wasm.Module) {
 	if cf.refCount > 0 {
 		return
 	}
-	delete(e.compiledFunctions, module.ID)
+	delete(e.compiledFunctions, key)
 }
 
 func (e *engine) addCompiledFunctions(module *wasm.Module, fs []compiledFunction) {
 	e.mux.Lock()
 	defer e.mux.Unlock()
-	if c, ok := e.compiledFunctions[module.ID]; ok {
+	if c, ok := e.compiledFunctions[cacheKeyOf(module)]; ok {
 		c.refCount++
 		return
 	}
-	e.compiledFunctions[module.ID] = &compiledFunctionWithCount{funcs: fs, refCount: 1}
+	e.compiledFunctions[cacheKeyOf(module)] = &compiledFunctionWithCount{funcs: fs, refCount: 1}
 }
 
 func (e *engine) getCompiledFunctions(module *wasm.Module, increaseRefCount bool) (fs []compiledFunction, ok bool) {
 	e.mux.Lock()
 	defer e.mux.Unlock()
-	cf, ok := e.compiledFunctions[module.ID]
+	cf, ok := e.compiledFunctions[cacheKeyOf(module)]
 	if ok {
 		fs = cf.funcs
 		if increaseRefCount {
@@ -812,7 +831,10 @@ func (ce *callEngine) recoverOnCall(ctx context.Context, m *wasm.ModuleInstance,
 		v = wasmruntime.ErrRuntimeUncaughtException
 	}
 
+	// Pop the frames even for an exit error, so listeners still see Abort,
+	// but build the trace only when the error keeps it.
 	builder := wasmdebug.NewErrorBuilder()
+	trace := wasmdebug.TracesRecovered(v)
 	frameCount := len(ce.frames)
 	functionListeners := make([]functionListenerInvocation, 0, 16)
 
@@ -822,12 +844,14 @@ func (ce *callEngine) recoverOnCall(ctx context.Context, m *wasm.ModuleInstance,
 	for i := 0; i < frameCount; i++ {
 		frame := ce.popFrame()
 		f := frame.f
-		def := f.definition()
-		var sources []string
-		if parent := frame.f.parent; parent.body != nil && len(parent.offsetsInWasmBinary) > 0 {
-			sources = parent.source.DWARFLines.Line(parent.offsetsInWasmBinary[frame.pc])
+		if trace {
+			def := f.definition()
+			var sources []string
+			if parent := frame.f.parent; parent.body != nil && len(parent.offsetsInWasmBinary) > 0 {
+				sources = parent.source.DWARFLines.Line(parent.offsetsInWasmBinary[frame.pc])
+			}
+			builder.AddFrame(def.DebugName(), def.ParamTypes(), def.ResultTypes(), sources)
 		}
-		builder.AddFrame(def.DebugName(), def.ParamTypes(), def.ResultTypes(), sources)
 		if f.parent.listener != nil {
 			functionListeners = append(functionListeners, functionListenerInvocation{
 				FunctionListener: f.parent.listener,

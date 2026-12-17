@@ -11,6 +11,7 @@ import (
 	"github.com/tetratelabs/wazero/internal/testing/require"
 	"github.com/tetratelabs/wazero/internal/wasm"
 	"github.com/tetratelabs/wazero/internal/wasm/binary"
+	"github.com/tetratelabs/wazero/internal/wasmdebug"
 )
 
 func TestDWARFLines_Line_Zig(t *testing.T) {
@@ -235,4 +236,18 @@ func TestDWARFLines_Line_TinyGo(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDWARFLines_HasData verifies that HasData needs both the info and line
+// sections, and that sections which fail to parse yield no lines.
+func TestDWARFLines_HasData(t *testing.T) {
+	var nilLines *wasmdebug.DWARFLines
+	require.False(t, nilLines.HasData())
+	require.Nil(t, nilLines.Line(0))
+	require.False(t, wasmdebug.NewDWARFLines(wasmdebug.Sections{}).HasData())
+	require.False(t, wasmdebug.NewDWARFLines(wasmdebug.Sections{Info: []byte{1}}).HasData())
+	garbage := wasmdebug.NewDWARFLines(wasmdebug.Sections{Info: []byte{1}, Line: []byte{1}})
+	require.True(t, garbage.HasData())
+	require.Nil(t, garbage.Line(0))
+	require.Nil(t, garbage.Line(0))
 }

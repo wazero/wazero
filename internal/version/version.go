@@ -30,21 +30,38 @@ func init() {
 
 	info, ok := debug.ReadBuildInfo()
 	if ok {
-		for _, dep := range info.Deps {
-			// Note: here's the assumption that wazero is imported as github.com/tetratelabs/wazero.
-			if strings.Contains(dep.Path, "github.com/tetratelabs/wazero") {
-				version = dep.Version
-			}
-		}
-
-		// In wazero CLI, wazero is a main module, so we have to get the version info from info.Main.
-		if versionMissing(version) {
-			version = info.Main.Version
-		}
+		version = versionFromBuildInfo(info)
 	}
 	if versionMissing(version) {
 		version = Default // don't return parens
 	}
+}
+
+// versionFromBuildInfo returns the version of the wazero module linked into
+// the binary described by info, or an empty string when info records none.
+//
+// A module replacement with its own version, such as a fork, links different
+// code than the required version names. The compilation cache stores this
+// version beside native code, so this returns the replacement's version then.
+// A replacement by a local directory has no version and keeps the required
+// one.
+func versionFromBuildInfo(info *debug.BuildInfo) string {
+	var ret string
+	for _, dep := range info.Deps {
+		// Note: here's the assumption that wazero is imported as github.com/tetratelabs/wazero.
+		if strings.Contains(dep.Path, "github.com/tetratelabs/wazero") {
+			ret = dep.Version
+			if dep.Replace != nil && dep.Replace.Version != "" {
+				ret = dep.Replace.Version
+			}
+		}
+	}
+
+	// In wazero CLI, wazero is a main module, so we have to get the version info from info.Main.
+	if versionMissing(ret) {
+		ret = info.Main.Version
+	}
+	return ret
 }
 
 func versionMissing(ret string) bool {

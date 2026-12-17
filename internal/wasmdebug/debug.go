@@ -119,12 +119,32 @@ type stackTrace struct {
 // This is exported for testing purpose.
 const GoRuntimeErrorTracePrefix = "Go runtime stack trace:"
 
+// exitError is the panic value of a host function that ends the guest:
+// *sys.ExitError, or an embedder's own exit type with the same ExitCode
+// method, such as a kernel that serves exit for many runtimes.
+type exitError interface {
+	error
+	ExitCode() uint32
+}
+
+var _ exitError = (*sys.ExitError)(nil)
+
+// TracesRecovered reports whether ErrorBuilder.FromRecovered includes the
+// stack trace for the recovered value. An exit error is returned unwrapped,
+// so a caller can skip building frames for it: a guest exit panics through
+// every engine, and resolving each frame's DWARF source lines would cost far
+// more than the exit itself.
+func TracesRecovered(recovered interface{}) bool {
+	_, exit := recovered.(exitError)
+	return !exit
+}
+
 func (s *stackTrace) FromRecovered(recovered interface{}) error {
 	if false {
 		debug.PrintStack()
 	}
 
-	if exitErr, ok := recovered.(*sys.ExitError); ok { // Don't wrap an exit error!
+	if exitErr, ok := recovered.(exitError); ok { // Don't wrap an exit error!
 		return exitErr
 	}
 

@@ -11,8 +11,18 @@ import (
 )
 
 // DWARFLines is used to retrieve source code line information from the DWARF data.
+//
+// The DWARF sections are parsed on the first Line call, not at decode time,
+// because parsing builds the abbreviation tables (over a megabyte for a large
+// binary) that only a trace with a trap ever reads. The section slices alias
+// the module's custom section data, so keeping them costs no copy.
 type DWARFLines struct {
-	// d is created by DWARF custom sections.
+	// sections holds the raw DWARF custom sections. They never change after
+	// construction, so HasData reads them without d.mux.
+	sections Sections
+	// parsed is set once d holds the result of parsing sections.
+	parsed bool
+	// d is created by DWARF custom sections, or nil if they failed to parse.
 	d *dwarf.Data
 	// linesPerEntry maps dwarf.Offset for dwarf.Entry to the list of lines contained by the entry.
 	// The value is sorted in the increasing order by the address.
@@ -25,9 +35,29 @@ type line struct {
 	pos  dwarf.LineReaderPos
 }
 
-// NewDWARFLines returns DWARFLines for the given *dwarf.Data.
-func NewDWARFLines(d *dwarf.Data) *DWARFLines {
-	return &DWARFLines{d: d, linesPerEntry: map[dwarf.Offset][]line{}}
+// NewDWARFLines returns DWARFLines that parse the given sections on first use.
+func NewDWARFLines(sections Sections) *DWARFLines {
+	return &DWARFLines{sections: sections, linesPerEntry: map[dwarf.Offset][]line{}}
+}
+
+// HasData reports whether the binary carries the DWARF info and line
+// sections that Line needs. A false result means Line always returns nothing,
+// so callers can skip work that only feeds it.
+func (d *DWARFLines) HasData() bool {
+	return d != nil && len(d.sections.Info) > 0 && len(d.sections.Line) > 0
+}
+
+// data returns the parsed DWARF data, parsing it on the first call.
+// The caller must hold d.mux.
+func (d *DWARFLines) data() *dwarf.Data {
+	if !d.parsed {
+		d.parsed = true
+		s := &d.sections
+		if len(s.Info) > 0 {
+			d.d, _ = dwarf.New(s.Abbrev, nil, nil, s.Info, s.Line, nil, s.Ranges, s.Str)
+		}
+	}
+	return d.d
 }
 
 // isTombstoneAddr returns true if the given address is invalid a.k.a tombstone address which was made no longer valid
@@ -46,7 +76,7 @@ func isTombstoneAddr(addr uint64) bool {
 // Line returns the line information for the given instructionOffset which is an offset in
 // the code section of the original Wasm binary. Returns empty string if the info is not found.
 func (d *DWARFLines) Line(instructionOffset uint64) (ret []string) {
-	if d == nil || d.d == nil {
+	if d == nil {
 		return
 	}
 
@@ -56,7 +86,14 @@ func (d *DWARFLines) Line(instructionOffset uint64) (ret []string) {
 	d.mux.Lock()
 	defer d.mux.Unlock()
 
-	r := d.d.Reader()
+	// Parse the sections on first use; unparseable sections yield no lines.
+	data := d.data()
+	if data == nil {
+		return
+	}
+
+	// Walk the entries for the compilation unit holding the offset.
+	r := data.Reader()
 
 	var inlinedRoutines []*dwarf.Entry
 	var cu *dwarf.Entry

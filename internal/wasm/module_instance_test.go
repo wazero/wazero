@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"testing"
 	"time"
 
@@ -358,31 +357,34 @@ func TestModuleInstance_CloseModuleOnCanceledOrTimeout(t *testing.T) {
 
 	t.Run("cancel works", func(t *testing.T) {
 		cc := &ModuleInstance{ModuleName: "test", s: s}
-		cancelChan := make(chan struct{})
-		var wg sync.WaitGroup
-		wg.Add(1)
-
-		// Ensure that fn returned by closeModuleOnCanceledOrTimeout exists after cancelFn is called.
-		go func() {
-			defer wg.Done()
-			cc.closeModuleOnCanceledOrTimeout(context.Background(), cancelChan)
-		}()
-		close(cancelChan)
-		wg.Wait()
+		done := cc.CloseModuleOnCanceledOrTimeout(context.Background())
+		done()
+		require.Nil(t, cc.FailIfClosed())
 	})
 
-	t.Run("no close on all resources canceled", func(t *testing.T) {
+	t.Run("no close after stop", func(t *testing.T) {
 		cc := &ModuleInstance{ModuleName: "test", s: s}
-		cancelChan := make(chan struct{})
-		close(cancelChan)
 		ctx, cancel := context.WithCancel(context.Background())
+		done := cc.CloseModuleOnCanceledOrTimeout(ctx)
+		done()
 		cancel()
-
-		cc.closeModuleOnCanceledOrTimeout(ctx, cancelChan)
 
 		err := cc.FailIfClosed()
 		require.Nil(t, err)
 	})
+}
+
+func BenchmarkCloseModuleOnCanceledOrTimeout(b *testing.B) {
+	s := newStore()
+	cc := &ModuleInstance{ModuleName: "bench", s: s}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		done := cc.CloseModuleOnCanceledOrTimeout(ctx)
+		done()
+	}
 }
 
 func TestModuleInstance_CloseWithCtxErr(t *testing.T) {
