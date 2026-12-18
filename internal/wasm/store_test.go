@@ -887,6 +887,35 @@ func Test_resolveImports(t *testing.T) {
 			})
 			require.EqualError(t, err, "import memory[test.target]: maximum size mismatch: 10 < 65536")
 		})
+		t.Run("sharedness mismatch", func(t *testing.T) {
+			for _, tc := range []struct {
+				name                 string
+				imported, isExpected bool
+				expErr               string
+			}{
+				{name: "expected shared, imported not", imported: false, isExpected: true, expErr: "import memory[test.target]: sharedness mismatch: true != false"},
+				{name: "expected not shared, imported shared", imported: true, isExpected: false, expErr: "import memory[test.target]: sharedness mismatch: false != true"},
+			} {
+				tc := tc
+				t.Run(tc.name, func(t *testing.T) {
+					s := newStore()
+					s.nameToModule[moduleName] = &ModuleInstance{
+						MemoryInstance: &MemoryInstance{Shared: tc.imported},
+						Exports: map[string]*Export{name: {
+							Type: ExternTypeMemory,
+						}},
+						ModuleName: moduleName,
+					}
+					m := &ModuleInstance{s: s}
+					err := m.resolveImports(context.Background(), &Module{
+						ImportPerModule: map[string][]*Import{
+							moduleName: {{Module: moduleName, Name: name, Type: ExternTypeMemory, DescMem: &Memory{IsShared: tc.isExpected}}},
+						},
+					})
+					require.EqualError(t, err, tc.expErr)
+				})
+			}
+		})
 	})
 }
 
