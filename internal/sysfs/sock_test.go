@@ -1,6 +1,7 @@
 package sysfs
 
 import (
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -177,4 +178,43 @@ func TestTcpConnFile_SetNonblock(t *testing.T) {
 	errno = file.SetNonblock(true)
 	require.EqualErrno(t, 0, errno)
 	require.True(t, file.IsNonblock())
+}
+
+func TestTcpConnFile_Close(t *testing.T) {
+	tcp, peer := tcpConnPair(t)
+	file := newTcpConn(tcp)
+
+	require.EqualErrno(t, 0, file.Close())
+	requireEOF(t, peer)
+	// The connection is closed, and not only shut down.
+	require.ErrorIs(t, tcp.SetDeadline(time.Time{}), net.ErrClosed)
+
+	// Closing again is not an error.
+	require.EqualErrno(t, 0, file.Close())
+}
+
+// tcpConnPair returns both ends of a TCP connection.
+func tcpConnPair(t *testing.T) (tcp *net.TCPConn, peer net.Conn) {
+	listen, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer listen.Close()
+
+	tcpAddr, err := net.ResolveTCPAddr("tcp", listen.Addr().String())
+	require.NoError(t, err)
+	tcp, err = net.DialTCP("tcp", nil, tcpAddr)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tcp.Close() })
+
+	peer, err = listen.Accept()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = peer.Close() })
+	return tcp, peer
+}
+
+// requireEOF requires that peer reads the end of the connection.
+func requireEOF(t *testing.T, peer net.Conn) {
+	require.NoError(t, peer.SetReadDeadline(time.Now().Add(5*time.Second)))
+	n, err := peer.Read(make([]byte, 1))
+	require.Zero(t, n)
+	require.Equal(t, io.EOF, err)
 }
