@@ -67,6 +67,11 @@ func (i IntegerCmpCond) Signed() bool {
 	}
 }
 
+// Symmetric returns true if swapping the operands doesn't change the result.
+func (i IntegerCmpCond) Symmetric() bool {
+	return i == IntegerCmpCondEqual || i == IntegerCmpCondNotEqual
+}
+
 type FloatCmpCond byte
 
 const (

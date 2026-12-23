@@ -90,7 +90,7 @@ func (m *machine) LowerConditionalBranch(b *ssa.Instruction) {
 			cc = cc.invert()
 		}
 
-		if !m.tryLowerBandToFlag(x, y) {
+		if !m.tryLowerBandToFlag(x, y, c) {
 			m.lowerIcmpToFlag(x, y, signed)
 		}
 		cbr := m.allocateInstr()
@@ -123,10 +123,19 @@ func (m *machine) LowerConditionalBranch(b *ssa.Instruction) {
 	}
 }
 
-func (m *machine) tryLowerBandToFlag(x, y ssa.Value) (ok bool) {
+// tryLowerBandToFlag tries to lower the comparison of a bitwise and with zero to a single ANDS.
+//
+// ANDS sets N and Z as if comparing the result of the and (left) with zero (right), so when zero
+// is the left operand, this is only valid for symmetric conditions. Also, unlike SUBS with zero,
+// it clears C, which the unsigned conditions depend on.
+func (m *machine) tryLowerBandToFlag(x, y ssa.Value, c ssa.IntegerCmpCond) (ok bool) {
+	if !c.Symmetric() && !c.Signed() {
+		return
+	}
+
 	xx := m.compiler.ValueDefinition(x)
 	yy := m.compiler.ValueDefinition(y)
-	if xx.IsFromInstr() && xx.Instr.Constant() && xx.Instr.ConstantVal() == 0 {
+	if c.Symmetric() && xx.IsFromInstr() && xx.Instr.Constant() && xx.Instr.ConstantVal() == 0 {
 		if m.compiler.MatchInstr(yy, ssa.OpcodeBand) {
 			bandInstr := yy.Instr
 			m.lowerBitwiseAluOp(bandInstr, aluOpAnds, true)
@@ -1983,7 +1992,7 @@ func (m *machine) lowerExitIfTrueWithCode(execCtxVReg regalloc.VReg, cond ssa.Va
 	x, y, c := cvalInstr.IcmpData()
 	signed := c.Signed()
 
-	if !m.tryLowerBandToFlag(x, y) {
+	if !m.tryLowerBandToFlag(x, y, c) {
 		m.lowerIcmpToFlag(x, y, signed)
 	}
 
@@ -2017,7 +2026,7 @@ func (m *machine) lowerExitIfTrueWithCodeShared(execCtxVReg regalloc.VReg, cond 
 	x, y, c := cvalInstr.IcmpData()
 	signed := c.Signed()
 
-	if !m.tryLowerBandToFlag(x, y) {
+	if !m.tryLowerBandToFlag(x, y, c) {
 		m.lowerIcmpToFlag(x, y, signed)
 	}
 

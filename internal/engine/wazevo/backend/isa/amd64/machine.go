@@ -449,7 +449,7 @@ func (m *machine) LowerConditionalBranch(b *ssa.Instruction) {
 
 		// First, perform the comparison and set the flag.
 		xd, yd := m.c.ValueDefinition(x), m.c.ValueDefinition(y)
-		if !m.tryLowerBandToFlag(xd, yd) {
+		if !m.tryLowerBandToFlag(xd, yd, c) {
 			m.lowerIcmpToFlag(xd, yd, x.Type() == ssa.TypeI64)
 		}
 
@@ -1636,7 +1636,7 @@ func (m *machine) lowerExitIfTrueWithCode(execCtx regalloc.VReg, cond ssa.Value,
 
 	x, y, c := cvalInstr.IcmpData()
 	xx, yy := m.c.ValueDefinition(x), m.c.ValueDefinition(y)
-	if !m.tryLowerBandToFlag(xx, yy) {
+	if !m.tryLowerBandToFlag(xx, yy, c) {
 		m.lowerIcmpToFlag(xx, yy, x.Type() == ssa.TypeI64)
 	}
 
@@ -1673,7 +1673,7 @@ func (m *machine) lowerExitIfTrueWithCodeShared(execCtx regalloc.VReg, cond ssa.
 
 	x, y, c := cvalInstr.IcmpData()
 	xx, yy := m.c.ValueDefinition(x), m.c.ValueDefinition(y)
-	if !m.tryLowerBandToFlag(xx, yy) {
+	if !m.tryLowerBandToFlag(xx, yy, c) {
 		m.lowerIcmpToFlag(xx, yy, x.Type() == ssa.TypeI64)
 	}
 
@@ -1682,10 +1682,14 @@ func (m *machine) lowerExitIfTrueWithCodeShared(execCtx regalloc.VReg, cond ssa.
 	m.insert(jmpIf)
 }
 
-func (m *machine) tryLowerBandToFlag(x, y backend.SSAValueDefinition) (ok bool) {
+// tryLowerBandToFlag tries to lower the comparison of a bitwise and with zero to a single TEST.
+//
+// TEST sets the flags as if comparing the result of the and (left) with zero (right), so when zero
+// is the left operand, this is only valid for symmetric conditions.
+func (m *machine) tryLowerBandToFlag(x, y backend.SSAValueDefinition, c ssa.IntegerCmpCond) (ok bool) {
 	var target backend.SSAValueDefinition
 	var got bool
-	if x.IsFromInstr() && x.Instr.Constant() && x.Instr.ConstantVal() == 0 {
+	if c.Symmetric() && x.IsFromInstr() && x.Instr.Constant() && x.Instr.ConstantVal() == 0 {
 		if m.c.MatchInstr(y, ssa.OpcodeBand) {
 			target = y
 			got = true
