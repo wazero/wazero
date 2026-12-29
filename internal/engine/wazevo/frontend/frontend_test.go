@@ -93,6 +93,111 @@ blk0: (exec_ctx:i64, module_ctx:i64, v2:i32, v3:i32)
 `,
 		},
 		{
+			name: "tail call", m: testcases.TailCallCompatibleSignatures.Module, targetIndex: 1,
+			features: api.CoreFeaturesV2 | experimental.CoreFeaturesTailCall,
+			exp: `
+signatures:
+	sig1: i64i64i32i32_i32
+
+blk0: (exec_ctx:i64, module_ctx:i64, v2:i32, v3:i32, v4:i32)
+	v5:i32 = Iadd v2, v4
+	v6:i32 = ReturnCall f2:sig1, exec_ctx, module_ctx, v5, v3
+	Return v6
+`,
+		},
+		{
+			name: "tail call indirect", m: &wasm.Module{
+				TypeSection:     []wasm.FunctionType{{}},
+				FunctionSection: []wasm.Index{0},
+				TableSection:    []wasm.Table{{Type: wasm.RefTypeFuncref, Min: 1}},
+				CodeSection:     []wasm.Code{{Body: []byte{wasm.OpcodeI32Const, 0, wasm.OpcodeTailCallReturnCallIndirect, 0, 0, wasm.OpcodeEnd}}},
+			},
+			features: api.CoreFeaturesV2 | experimental.CoreFeaturesTailCall,
+			exp: `
+signatures:
+	sig0: i64i64_v
+
+blk0: (exec_ctx:i64, module_ctx:i64)
+	v2:i32 = Iconst_32 0x0
+	v3:i64 = Load module_ctx, 0x10
+	v4:i32 = Load v3, 0x8
+	v5:i32 = Icmp ge_u, v2, v4
+	ExitIfTrue v5, exec_ctx, table_out_of_bounds
+	v6:i64 = Load v3, 0x0
+	v7:i64 = Iconst_64 0x3
+	v8:i32 = Ishl v2, v7
+	v9:i64 = Iadd v6, v8
+	v10:i64 = Load v9, 0x0
+	v11:i64 = Iconst_64 0x0
+	v12:i32 = Icmp eq, v10, v11
+	ExitIfTrue v12, exec_ctx, indirect_call_null_pointer
+	v13:i32 = Load v10, 0x10
+	v14:i64 = Load module_ctx, 0x8
+	v15:i32 = Load v14, 0x0
+	v16:i32 = Icmp neq, v13, v15
+	ExitIfTrue v16, exec_ctx, indirect_call_type_mismatch
+	v17:i64 = Load v10, 0x0
+	v18:i64 = Load v10, 0x8
+	Store module_ctx, exec_ctx, 0x8
+	ReturnCallIndirect f0:sig0, exec_ctx, v18
+	Return
+`,
+		},
+		{
+			name: "tail call ref", m: &wasm.Module{
+				TypeSection:     []wasm.FunctionType{{}},
+				FunctionSection: []wasm.Index{0},
+				ExportSection:   []wasm.Export{{Type: wasm.ExternTypeFunc, Index: 0}},
+				CodeSection:     []wasm.Code{{Body: []byte{wasm.OpcodeRefFunc, 0, wasm.OpcodeReturnCallRef, 0, wasm.OpcodeEnd}}},
+			},
+			features: api.CoreFeaturesV2 | experimental.CoreFeaturesTailCall | experimental.CoreFeaturesTypedFunctionReferences,
+			exp: `
+signatures:
+	sig0: i64i64_v
+	sig4: i64i32_i64
+
+blk0: (exec_ctx:i64, module_ctx:i64)
+	Store module_ctx, exec_ctx, 0x8
+	v2:i32 = Iconst_32 0x0
+	v3:i64 = Load exec_ctx, 0x470
+	v4:i64 = CallIndirect v3:sig4, exec_ctx, v2
+	v5:i64 = Iconst_64 0x0
+	v6:i32 = Icmp eq, v4, v5
+	ExitIfTrue v6, exec_ctx, null_reference
+	v7:i64 = Load v4, 0x0
+	v8:i64 = Load v4, 0x8
+	Store module_ctx, exec_ctx, 0x8
+	ReturnCallIndirect f0:sig0, exec_ctx, v8
+	Return
+`,
+		},
+		{
+			name: "tail call / listener", m: testcases.TailCallCompatibleSignatures.Module, targetIndex: 1,
+			features:     api.CoreFeaturesV2 | experimental.CoreFeaturesTailCall,
+			needListener: true,
+			exp: `
+signatures:
+	sig1: i64i64i32i32_i32
+	sig6: i64i32i32i32i32_v
+	sig10: i64i32i32_v
+
+blk0: (exec_ctx:i64, module_ctx:i64, v2:i32, v3:i32, v4:i32)
+	Store module_ctx, exec_ctx, 0x8
+	v5:i64 = Load module_ctx, 0x8
+	v6:i64 = Load v5, 0x10
+	v7:i32 = Iconst_32 0x1
+	CallIndirect v6:sig6, exec_ctx, v7, v2, v3, v4
+	v8:i32 = Iadd v2, v4
+	v9:i32 = Call f2:sig1, exec_ctx, module_ctx, v8, v3
+	Store module_ctx, exec_ctx, 0x8
+	v10:i64 = Load module_ctx, 0x10
+	v11:i64 = Load v10, 0x10
+	v12:i32 = Iconst_32 0x1
+	CallIndirect v11:sig10, exec_ctx, v12, v9
+	Return v9
+`,
+		},
+		{
 			name: "locals", m: testcases.Locals.Module,
 			exp: `
 blk0: (exec_ctx:i64, module_ctx:i64)
