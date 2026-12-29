@@ -303,8 +303,20 @@ func (i *instruction) encode(c backend.Compiler) (needsLabelResolution bool) {
 			legPrex, opcode, opcodeNum = legacyPrefixes0x66, 0x0FD9, 2
 		case sseOpcodePunpckhbw:
 			legPrex, opcode, opcodeNum = legacyPrefixes0x66, 0x0F68, 2
+		case sseOpcodePunpckhdq:
+			legPrex, opcode, opcodeNum = legacyPrefixes0x66, 0x0F6A, 2
+		case sseOpcodePunpckhqdq:
+			legPrex, opcode, opcodeNum = legacyPrefixes0x66, 0x0F6D, 2
+		case sseOpcodePunpckhwd:
+			legPrex, opcode, opcodeNum = legacyPrefixes0x66, 0x0F69, 2
 		case sseOpcodePunpcklbw:
 			legPrex, opcode, opcodeNum = legacyPrefixes0x66, 0x0F60, 2
+		case sseOpcodePunpckldq:
+			legPrex, opcode, opcodeNum = legacyPrefixes0x66, 0x0F62, 2
+		case sseOpcodePunpcklqdq:
+			legPrex, opcode, opcodeNum = legacyPrefixes0x66, 0x0F6C, 2
+		case sseOpcodePunpcklwd:
+			legPrex, opcode, opcodeNum = legacyPrefixes0x66, 0x0F61, 2
 		case sseOpcodePxor:
 			legPrex, opcode, opcodeNum = legacyPrefixes0x66, 0x0FEF, 2
 		case sseOpcodeSubps:

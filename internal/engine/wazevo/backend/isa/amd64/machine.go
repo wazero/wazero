@@ -3413,7 +3413,44 @@ func (m *machine) lowerSplat(x, ret ssa.Value, lane ssa.VecLane) {
 	m.copyTo(tmpDst, m.c.VRegOf(ret))
 }
 
+// unpackShuffles are the lanes of i8x16.shuffle, as lo and hi, for which punpckl* or punpckh* does the same.
+var unpackShuffles = [...]struct {
+	lo, hi uint64
+	op     sseOpcode
+}{
+	{0x1303120211011000, 0x1707160615051404, sseOpcodePunpcklbw},
+	{0x1312030211100100, 0x1716070615140504, sseOpcodePunpcklwd},
+	{0x1312111003020100, 0x1716151407060504, sseOpcodePunpckldq},
+	{0x0706050403020100, 0x1716151413121110, sseOpcodePunpcklqdq},
+	{0x1b0b1a0a19091808, 0x1f0f1e0e1d0d1c0c, sseOpcodePunpckhbw},
+	{0x1b1a0b0a19180908, 0x1f1e0f0e1d1c0d0c, sseOpcodePunpckhwd},
+	{0x1b1a19180b0a0908, 0x1f1e1d1c0f0e0d0c, sseOpcodePunpckhdq},
+	{0x0f0e0d0c0b0a0908, 0x1f1e1d1c1b1a1918, sseOpcodePunpckhqdq},
+}
+
+// lowerPshufb puts the bytes of x into the order that the mask says.
+func (m *machine) lowerPshufb(x ssa.Value, mask [2]uint64, ret ssa.Value) {
+	label, pos := m.allocateLabel()
+	m.consts = append(m.consts, _const{lo: mask[0], hi: mask[1], label: label, labelPos: pos})
+	xx := m.getOperand_Reg(m.c.ValueDefinition(x))
+	tmp, maskReg := m.copyToTmp(xx.reg()), m.c.AllocateVReg(ssa.TypeV128)
+	m.insert(m.allocateInstr().asXmmUnaryRmR(sseOpcodeMovdqu, newOperandMem(m.newAmodeRipRel(label)), maskReg))
+	m.insert(m.allocateInstr().asXmmRmR(sseOpcodePshufb, newOperandReg(maskReg), tmp))
+	m.copyTo(tmp, m.c.VRegOf(ret))
+}
+
 func (m *machine) lowerShuffle(x, y ssa.Value, lo, hi uint64, ret ssa.Value) {
+	const otherVector = 0x1010101010101010 // Flips each lane between x and y.
+	for _, u := range unpackShuffles {
+		if lo == u.lo && hi == u.hi {
+			m.lowerVbBinOpUnaligned(u.op, x, y, ret)
+			return
+		} else if lo^otherVector == u.lo && hi^otherVector == u.hi {
+			m.lowerVbBinOpUnaligned(u.op, y, x, ret)
+			return
+		}
+	}
+
 	var xMask, yMask [2]uint64
 	for i := 0; i < 8; i++ {
 		loLane := byte(lo >> (i * 8))
@@ -3432,6 +3469,16 @@ func (m *machine) lowerShuffle(x, y ssa.Value, lo, hi uint64, ret ssa.Value) {
 			xMask[1] |= uint64(0x80) << (i * 8)
 			yMask[1] |= uint64(hiLane-16) << (i * 8)
 		}
+	}
+
+	// If only one of the vectors is used, a single pshufb is enough.
+	const unused = 0x8080808080808080
+	if yMask == [2]uint64{unused, unused} {
+		m.lowerPshufb(x, xMask, ret)
+		return
+	} else if xMask == [2]uint64{unused, unused} {
+		m.lowerPshufb(y, yMask, ret)
+		return
 	}
 
 	xl, xmaskPos := m.allocateLabel()

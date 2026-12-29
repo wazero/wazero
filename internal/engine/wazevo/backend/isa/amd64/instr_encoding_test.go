@@ -731,9 +731,39 @@ func TestInstruction_format_encode(t *testing.T) {
 			wantFormat: "punpckhbw %xmm1, %xmm0",
 		},
 		{
+			setup:      func(i *instruction) { i.asXmmRmR(sseOpcodePunpckhdq, newOperandReg(xmm1VReg), xmm0VReg) },
+			want:       "660f6ac1",
+			wantFormat: "punpckhdq %xmm1, %xmm0",
+		},
+		{
+			setup:      func(i *instruction) { i.asXmmRmR(sseOpcodePunpckhqdq, newOperandReg(xmm1VReg), xmm0VReg) },
+			want:       "660f6dc1",
+			wantFormat: "punpckhqdq %xmm1, %xmm0",
+		},
+		{
+			setup:      func(i *instruction) { i.asXmmRmR(sseOpcodePunpckhwd, newOperandReg(xmm1VReg), xmm0VReg) },
+			want:       "660f69c1",
+			wantFormat: "punpckhwd %xmm1, %xmm0",
+		},
+		{
 			setup:      func(i *instruction) { i.asXmmRmR(sseOpcodePunpcklbw, newOperandReg(xmm1VReg), xmm0VReg) },
 			want:       "660f60c1",
 			wantFormat: "punpcklbw %xmm1, %xmm0",
+		},
+		{
+			setup:      func(i *instruction) { i.asXmmRmR(sseOpcodePunpckldq, newOperandReg(xmm1VReg), xmm0VReg) },
+			want:       "660f62c1",
+			wantFormat: "punpckldq %xmm1, %xmm0",
+		},
+		{
+			setup:      func(i *instruction) { i.asXmmRmR(sseOpcodePunpcklqdq, newOperandReg(xmm1VReg), xmm0VReg) },
+			want:       "660f6cc1",
+			wantFormat: "punpcklqdq %xmm1, %xmm0",
+		},
+		{
+			setup:      func(i *instruction) { i.asXmmRmR(sseOpcodePunpcklwd, newOperandReg(xmm1VReg), xmm0VReg) },
+			want:       "660f61c1",
+			wantFormat: "punpcklwd %xmm1, %xmm0",
 		},
 		{
 			setup:      func(i *instruction) { i.asXmmRmR(sseOpcodePxor, newOperandReg(xmm1VReg), xmm0VReg) },

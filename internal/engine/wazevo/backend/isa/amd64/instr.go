@@ -1775,7 +1775,13 @@ const (
 	sseOpcodePsubusw
 	sseOpcodePtest
 	sseOpcodePunpckhbw
+	sseOpcodePunpckhdq
+	sseOpcodePunpckhqdq
+	sseOpcodePunpckhwd
 	sseOpcodePunpcklbw
+	sseOpcodePunpckldq
+	sseOpcodePunpcklqdq
+	sseOpcodePunpcklwd
 	sseOpcodePxor
 	sseOpcodeRcpss
 	sseOpcodeRoundps
@@ -2098,8 +2104,20 @@ func (s sseOpcode) String() string {
 		return "ptest"
 	case sseOpcodePunpckhbw:
 		return "punpckhbw"
+	case sseOpcodePunpckhdq:
+		return "punpckhdq"
+	case sseOpcodePunpckhqdq:
+		return "punpckhqdq"
+	case sseOpcodePunpckhwd:
+		return "punpckhwd"
 	case sseOpcodePunpcklbw:
 		return "punpcklbw"
+	case sseOpcodePunpckldq:
+		return "punpckldq"
+	case sseOpcodePunpcklqdq:
+		return "punpcklqdq"
+	case sseOpcodePunpcklwd:
+		return "punpcklwd"
 	case sseOpcodePxor:
 		return "pxor"
 	case sseOpcodeRcpss:
