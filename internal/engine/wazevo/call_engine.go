@@ -264,6 +264,9 @@ func (c *callEngine) callWithStack(ctx context.Context, paramResultStack []uint6
 	p := c.parent
 	ensureTermination := p.parent.ensureTermination
 	m := p.module
+	if err := m.FailIfClosed(); err != nil {
+		return err
+	}
 	if ensureTermination {
 		select {
 		case <-ctx.Done():
