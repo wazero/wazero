@@ -4167,6 +4167,16 @@ func (c *Compiler) lowerCallIndirect(typeIndex, tableIndex uint32) {
 }
 
 func (c *Compiler) lowerTailCallReturnCall(fnIndex uint32) {
+	if c.needListener {
+		// The listener needs the results of the callee, so this function has to stay on the stack
+		// until the callee returns: emit an ordinary call instead of a tail call.
+		// For details, see internal/engine/RATIONALE.md
+		c.lowerCall(fnIndex)
+		c.callListenerAfter()
+		c.lowerReturn(c.ssaBuilder)
+		return
+	}
+
 	isIndirect, sig, args, funcRefOrPtrValue := c.prepareCall(fnIndex)
 	builder := c.ssaBuilder
 	state := c.state()
@@ -4197,6 +4207,14 @@ func (c *Compiler) lowerTailCallReturnCall(fnIndex uint32) {
 }
 
 func (c *Compiler) lowerTailCallReturnCallIndirect(typeIndex, tableIndex uint32) {
+	if c.needListener {
+		// See the comment in lowerTailCallReturnCall.
+		c.lowerCallIndirect(typeIndex, tableIndex)
+		c.callListenerAfter()
+		c.lowerReturn(c.ssaBuilder)
+		return
+	}
+
 	builder := c.ssaBuilder
 	state := c.state()
 	executablePtr, typ, args := c.prepareCallIndirect(typeIndex, tableIndex)
@@ -4282,6 +4300,14 @@ func (c *Compiler) lowerCallRef(typeIndex uint32) {
 }
 
 func (c *Compiler) lowerTailCallReturnCallRef(typeIndex uint32) {
+	if c.needListener {
+		// See the comment in lowerTailCallReturnCall.
+		c.lowerCallRef(typeIndex)
+		c.callListenerAfter()
+		c.lowerReturn(c.ssaBuilder)
+		return
+	}
+
 	builder := c.ssaBuilder
 	state := c.state()
 	executablePtr, typ, args := c.prepareCallRef(typeIndex)
