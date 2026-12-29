@@ -1029,6 +1029,31 @@ func TestE2E(t *testing.T) {
 	}
 }
 
+// TestE2E_vector_shuffle_interleave interleaves the low or high elements of two vectors that have the bytes 0 to 31.
+// So the result is the same as the lanes.
+func TestE2E_vector_shuffle_interleave(t *testing.T) {
+	for _, size := range []int{1, 2, 4, 8} {
+		for _, start := range []int{0, 8, 16, 24} { // 16 and 24 begin with the second vector.
+			t.Run(fmt.Sprintf("size=%d/start=%d", size, start), func(t *testing.T) {
+				lanes := make([]byte, 16)
+				for i := range lanes {
+					lanes[i] = byte(start + i/size/2*size + i%size ^ i/size%2*16)
+				}
+
+				ctx := context.Background()
+				r := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigCompiler())
+				defer r.Close(ctx)
+				inst, err := r.Instantiate(ctx, binaryencoding.EncodeModule(testcases.VecShuffleWithLane(lanes...)))
+				require.NoError(t, err)
+				result, err := inst.ExportedFunction(testcases.ExportedFunctionName).Call(ctx,
+					0x0706050403020100, 0x0f0e0d0c0b0a0908, 0x1716151413121110, 0x1f1e1d1c1b1a1918)
+				require.NoError(t, err)
+				require.Equal(t, []uint64{binary.LittleEndian.Uint64(lanes), binary.LittleEndian.Uint64(lanes[8:])}, result)
+			})
+		}
+	}
+}
+
 func TestE2E_host_functions(t *testing.T) {
 	var buf bytes.Buffer
 	ctx := experimental.WithFunctionListenerFactory(context.Background(), logging.NewLoggingListenerFactory(&buf))
