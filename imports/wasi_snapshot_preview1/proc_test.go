@@ -10,9 +10,6 @@ import (
 )
 
 func Test_procExit(t *testing.T) {
-	mod, r, log := requireProxyModule(t, wazero.NewModuleConfig())
-	defer r.Close(testCtx)
-
 	tests := []struct {
 		name        string
 		exitCode    uint32
@@ -38,7 +35,9 @@ func Test_procExit(t *testing.T) {
 		tc := tt
 
 		t.Run(tc.name, func(t *testing.T) {
-			defer log.Reset()
+			// proc_exit closes the calling module, so each exit code needs a fresh one.
+			mod, r, log := requireProxyModule(t, wazero.NewModuleConfig())
+			defer r.Close(testCtx)
 
 			// Since procExit panics, any opcodes afterwards cannot be reached.
 			_, err := mod.ExportedFunction(wasip1.ProcExitName).Call(testCtx, uint64(tc.exitCode))
