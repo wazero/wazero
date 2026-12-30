@@ -1804,8 +1804,10 @@ func pathReadlinkFn(_ context.Context, mod api.Module, params []uint64) experime
 		return errno
 	}
 
-	if len(dst) > int(bufLen) {
-		return experimentalsys.ERANGE
+	// Like POSIX readlink, truncate a target that is longer than the buffer.
+	// Callers detect this by comparing result.bufused to buf_len.
+	if uint64(len(dst)) > uint64(bufLen) {
+		dst = dst[:bufLen]
 	}
 
 	if ok := mem.WriteString(buf, dst); !ok {
