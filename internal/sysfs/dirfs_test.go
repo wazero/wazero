@@ -630,6 +630,62 @@ func TestDirFS_Utimesns(t *testing.T) {
 	}
 }
 
+func TestDirFS_Lutimens(t *testing.T) {
+	tmpDir := t.TempDir()
+	testFS := DirFS(tmpDir)
+	lfs, ok := testFS.(sys.LutimensFS)
+	require.True(t, ok)
+
+	t.Run("doesn't exist", func(t *testing.T) {
+		err := lfs.Lutimens("nope", 0, 0)
+		require.EqualErrno(t, sys.ENOENT, err)
+	})
+
+	file := path.Join(tmpDir, "file")
+	require.NoError(t, os.WriteFile(file, []byte{}, 0o700))
+
+	link := path.Join(tmpDir, "file-link")
+	require.NoError(t, os.Symlink(file, link))
+
+	danglingLink := path.Join(tmpDir, "dangling-link")
+	require.NoError(t, os.Symlink(path.Join(tmpDir, "missing"), danglingLink))
+
+	atim := int64(123*time.Second + 4*time.Microsecond)
+	mtim := int64(223*time.Second + 5*time.Microsecond)
+
+	t.Run("symlink updates link not target", func(t *testing.T) {
+		oldTargetSt, errno := testFS.Lstat("file")
+		require.EqualErrno(t, 0, errno)
+
+		errno = lfs.Lutimens("file-link", atim, mtim)
+		require.EqualErrno(t, 0, errno)
+
+		newLinkSt, errno := testFS.Lstat("file-link")
+		require.EqualErrno(t, 0, errno)
+		if platform.CompilerSupported() {
+			require.Equal(t, atim, newLinkSt.Atim)
+		}
+		require.Equal(t, mtim, newLinkSt.Mtim)
+
+		newTargetSt, errno := testFS.Lstat("file")
+		require.EqualErrno(t, 0, errno)
+		require.Equal(t, oldTargetSt.Atim, newTargetSt.Atim)
+		require.Equal(t, oldTargetSt.Mtim, newTargetSt.Mtim)
+	})
+
+	t.Run("dangling symlink succeeds", func(t *testing.T) {
+		errno := lfs.Lutimens("dangling-link", atim, mtim)
+		require.EqualErrno(t, 0, errno)
+
+		newLinkSt, errno := testFS.Lstat("dangling-link")
+		require.EqualErrno(t, 0, errno)
+		if platform.CompilerSupported() {
+			require.Equal(t, atim, newLinkSt.Atim)
+		}
+		require.Equal(t, mtim, newLinkSt.Mtim)
+	})
+}
+
 func TestDirFS_OpenFile(t *testing.T) {
 	tmpDir := t.TempDir()
 

@@ -1,6 +1,7 @@
 package sysfs
 
 import (
+	"strings"
 	"syscall"
 
 	"github.com/tetratelabs/wazero/experimental/sys"
@@ -8,6 +9,41 @@ import (
 
 func utimens(path string, atim, mtim int64) sys.Errno {
 	return chtimes(path, atim, mtim)
+}
+
+func lutimens(path string, atim, mtim int64) sys.Errno {
+	if len(path) == 0 {
+		return sys.ENOENT
+	}
+	pathp, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return sys.EINVAL
+	}
+
+	// Use FILE_FLAG_OPEN_REPARSE_POINT so CreateFile opens the symlink itself
+	// instead of following it, and FILE_FLAG_BACKUP_SEMANTICS to also support
+	// directories. FILE_WRITE_ATTRIBUTES is sufficient for SetFileTime and
+	// works on read-only files, directories, and symlinks.
+	attrs := uint32(syscall.FILE_FLAG_BACKUP_SEMANTICS | syscall.FILE_FLAG_OPEN_REPARSE_POINT)
+	h, err := syscall.CreateFile(
+		pathp,
+		syscall.FILE_WRITE_ATTRIBUTES,
+		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
+		nil,
+		syscall.OPEN_EXISTING,
+		attrs,
+		0,
+	)
+	if err != nil {
+		errno := sys.UnwrapOSError(err)
+		if errno == sys.ENOTDIR && !strings.HasSuffix(path, "/") {
+			errno = sys.ENOENT
+		}
+		return errno
+	}
+	defer syscall.CloseHandle(h)
+
+	return sys.UnwrapOSError(futimens(uintptr(h), atim, mtim))
 }
 
 func futimens(fd uintptr, atim, mtim int64) error {

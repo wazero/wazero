@@ -290,3 +290,36 @@ type FS interface {
 	//     POSIX. See https://pubs.opengroup.org/onlinepubs/9699919799/functions/futimens.html
 	Utimens(path string, atim, mtim int64) Errno
 }
+
+// LutimensFS is an optional interface that FS implementations can implement to
+// support setting file access and modification times without following symbolic
+// links. This is separated from FS to avoid breaking downstream implementations.
+type LutimensFS interface {
+	// Lutimens sets file access and modification times on a path relative to
+	// this file system, at nanosecond precision, without following symbolic
+	// links.
+	//
+	// # Parameters
+	//
+	// If the path is a symbolic link, the link itself is updated instead of
+	// the target it refers to.
+	//
+	// The `atim` and `mtim` parameters refer to access and modification time
+	// stamps as defined in sys.Stat_t. To retain one or the other, substitute
+	// it with the pseudo-timestamp UTIME_OMIT.
+	//
+	// # Errors
+	//
+	// A zero Errno is success. The below are expected otherwise:
+	//   - ENOSYS: the implementation does not support this function.
+	//   - EINVAL: `path` is invalid.
+	//   - ENOENT: `path` doesn't exist.
+	//   - EROFS: the filesystem is read-only.
+	//
+	// # Notes
+	//
+	//   - This is like `utimensat` with `AT_FDCWD` and `AT_SYMLINK_NOFOLLOW`
+	//     in POSIX. See
+	//     https://pubs.opengroup.org/onlinepubs/9699919799/functions/futimens.html
+	Lutimens(path string, atim, mtim int64) Errno
+}

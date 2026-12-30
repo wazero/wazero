@@ -24,6 +24,9 @@ func ensureTrailingPathSeparator(dir string) string {
 	return dir
 }
 
+// compile-time check to ensure dirFS implements experimentalsys.LutimensFS.
+var _ experimentalsys.LutimensFS = (*dirFS)(nil)
+
 // dirFS is not exported because the input fields must be maintained together.
 // This is likely why os.DirFS doesn't, either!
 type dirFS struct {
@@ -120,6 +123,11 @@ func (d *dirFS) Readlink(path string) (string, experimentalsys.Errno) {
 // Utimens implements the same method as documented on sys.FS
 func (d *dirFS) Utimens(path string, atim, mtim int64) experimentalsys.Errno {
 	return utimens(d.join(path), atim, mtim)
+}
+
+// Lutimens implements the same method as documented on sys.LutimensFS
+func (d *dirFS) Lutimens(path string, atim, mtim int64) experimentalsys.Errno {
+	return lutimens(d.join(path), atim, mtim)
 }
 
 func (d *dirFS) join(path string) string {

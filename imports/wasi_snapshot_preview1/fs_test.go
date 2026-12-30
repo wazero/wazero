@@ -16,6 +16,7 @@ import (
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
+	experimentalsysfs "github.com/tetratelabs/wazero/experimental/sysfs"
 	"github.com/tetratelabs/wazero/internal/fstest"
 	"github.com/tetratelabs/wazero/internal/platform"
 	"github.com/tetratelabs/wazero/internal/sys"
@@ -3596,6 +3597,30 @@ func Test_pathFilestatSetTimes(t *testing.T) {
 <== errno=ESUCCESS
 `,
 		},
+		{
+			name:     "no_symlink_follow_set",
+			pathName: link,
+			flags:    0,
+			atime:    7777777700,
+			mtime:    88888800,
+			fstFlags: wasip1.FstflagsAtim | wasip1.FstflagsMtim,
+			expectedLog: `
+==> wasi_snapshot_preview1.path_filestat_set_times(fd=3,flags=,path=file-link,atim=7777777700,mtim=88888800,fst_flags=ATIM|MTIM)
+<== errno=ESUCCESS
+`,
+		},
+		{
+			name:     "symlink_follow_set",
+			pathName: link,
+			flags:    wasip1.LOOKUP_SYMLINK_FOLLOW,
+			atime:    9999999900,
+			mtime:    44444400,
+			fstFlags: wasip1.FstflagsAtim | wasip1.FstflagsMtim,
+			expectedLog: `
+==> wasi_snapshot_preview1.path_filestat_set_times(fd=3,flags=SYMLINK_FOLLOW,path=file-link,atim=9999999900,mtim=44444400,fst_flags=ATIM|MTIM)
+<== errno=ESUCCESS
+`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -3619,11 +3644,22 @@ func Test_pathFilestatSetTimes(t *testing.T) {
 
 			preopen := getPreopen(t, fsc)
 
-			var oldSt sysapi.Stat_t
+			statPath := preopen.Stat
+			if tc.flags&wasip1.LOOKUP_SYMLINK_FOLLOW == 0 {
+				statPath = preopen.Lstat
+			}
+
+			var oldSt, oldTargetSt, oldLinkSt sysapi.Stat_t
 			var errno experimentalsys.Errno
 			if tc.expectedErrno == wasip1.ErrnoSuccess {
-				oldSt, errno = preopen.Stat(pathName)
+				oldSt, errno = statPath(pathName)
 				require.EqualErrno(t, 0, errno)
+				if pathName == link {
+					oldTargetSt, errno = preopen.Stat(file)
+					require.EqualErrno(t, 0, errno)
+					oldLinkSt, errno = preopen.Lstat(link)
+					require.EqualErrno(t, 0, errno)
+				}
 			}
 
 			requireErrnoResult(t, tc.expectedErrno, mod, wasip1.PathFilestatSetTimesName, uint64(fd), uint64(tc.flags),
@@ -3634,7 +3670,7 @@ func Test_pathFilestatSetTimes(t *testing.T) {
 				return
 			}
 
-			newSt, errno := preopen.Stat(pathName)
+			newSt, errno := statPath(pathName)
 			require.EqualErrno(t, 0, errno)
 
 			if platform.CompilerSupported() {
@@ -3657,8 +3693,260 @@ func Test_pathFilestatSetTimes(t *testing.T) {
 			} else { // omit
 				require.Equal(t, oldSt.Mtim, newSt.Mtim)
 			}
+
+			if pathName == link {
+				if tc.flags&wasip1.LOOKUP_SYMLINK_FOLLOW == 0 {
+					// Symlink target timestamps must remain unchanged.
+					newTargetSt, errno := preopen.Stat(file)
+					require.EqualErrno(t, 0, errno)
+					require.Equal(t, oldTargetSt.Atim, newTargetSt.Atim)
+					require.Equal(t, oldTargetSt.Mtim, newTargetSt.Mtim)
+				} else {
+					// Symlink itself must remain unchanged when following.
+					newLinkSt, errno := preopen.Lstat(link)
+					require.EqualErrno(t, 0, errno)
+					require.Equal(t, oldLinkSt.Atim, newLinkSt.Atim)
+					require.Equal(t, oldLinkSt.Mtim, newLinkSt.Mtim)
+				}
+			}
 		})
 	}
+}
+
+func Test_pathFilestatSetTimes_NoFollow(t *testing.T) {
+	engines := []struct {
+		name string
+		cfg  wazero.RuntimeConfig
+	}{
+		{name: "interpreter", cfg: wazero.NewRuntimeConfigInterpreter()},
+	}
+	if platform.CompilerSupported() {
+		engines = append(engines, struct {
+			name string
+			cfg  wazero.RuntimeConfig
+		}{name: "compiler", cfg: wazero.NewRuntimeConfigCompiler()})
+	}
+
+	const (
+		newAtime = int64(123*time.Second + 4*time.Microsecond)
+		newMtime = int64(223*time.Second + 5*time.Microsecond)
+	)
+
+	for _, engine := range engines {
+		engine := engine
+		t.Run(engine.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			outsideDir := t.TempDir()
+
+			file := "file"
+			writeFile(t, tmpDir, file, []byte("012"))
+
+			roFile := "ro-file"
+			roFilePath := joinPath(tmpDir, roFile)
+			require.NoError(t, os.WriteFile(roFilePath, []byte("ro"), 0o400))
+			t.Cleanup(func() { _ = os.Chmod(roFilePath, 0o600) })
+
+			dir := "dir"
+			require.NoError(t, os.Mkdir(joinPath(tmpDir, dir), 0o700))
+
+			link := "file-link"
+			require.NoError(t, os.Symlink(file, joinPath(tmpDir, link)))
+
+			danglingLink := "dangling-link"
+			require.NoError(t, os.Symlink("does-not-exist", joinPath(tmpDir, danglingLink)))
+
+			outsideFile := joinPath(outsideDir, "outside")
+			require.NoError(t, os.WriteFile(outsideFile, []byte("secret"), 0o600))
+			outsideLink := "outside-link"
+			require.NoError(t, os.Symlink(outsideFile, joinPath(tmpDir, outsideLink)))
+
+			mod, r, _ := requireProxyModuleWithRuntimeConfig(testCtx, t, engine.cfg, wazero.NewModuleConfig().
+				WithSysWalltime().
+				WithFSConfig(wazero.NewFSConfig().WithDirMount(tmpDir, "")))
+			defer r.Close(testCtx)
+
+			preopen := getPreopen(t, mod.(*wasm.ModuleInstance).Sys.FS())
+
+			callSetTimes := func(t *testing.T, expectedErrno wasip1.Errno, flags uint16, pathName string, atim, mtim int64, fstFlags uint16) {
+				t.Helper()
+				require.True(t, mod.Memory().Write(0, []byte(pathName)))
+				requireErrnoResult(t, expectedErrno, mod, wasip1.PathFilestatSetTimesName,
+					uint64(sys.FdPreopen), uint64(flags), 0, uint64(len(pathName)),
+					uint64(atim), uint64(mtim), uint64(fstFlags))
+			}
+
+			t.Run("symlink nofollow updates link not target", func(t *testing.T) {
+				oldTargetSt, errno := preopen.Stat(file)
+				require.EqualErrno(t, 0, errno)
+
+				callSetTimes(t, wasip1.ErrnoSuccess, 0, link, newAtime, newMtime, wasip1.FstflagsAtim|wasip1.FstflagsMtim)
+
+				newLinkSt, errno := preopen.Lstat(link)
+				require.EqualErrno(t, 0, errno)
+				if platform.CompilerSupported() {
+					require.Equal(t, newAtime, newLinkSt.Atim)
+				}
+				require.Equal(t, newMtime, newLinkSt.Mtim)
+
+				newTargetSt, errno := preopen.Stat(file)
+				require.EqualErrno(t, 0, errno)
+				require.Equal(t, oldTargetSt.Atim, newTargetSt.Atim)
+				require.Equal(t, oldTargetSt.Mtim, newTargetSt.Mtim)
+			})
+
+			t.Run("symlink follow updates target not link", func(t *testing.T) {
+				oldLinkSt, errno := preopen.Lstat(link)
+				require.EqualErrno(t, 0, errno)
+
+				followAtime := int64(323*time.Second + 6*time.Microsecond)
+				followMtime := int64(423*time.Second + 7*time.Microsecond)
+				callSetTimes(t, wasip1.ErrnoSuccess, wasip1.LOOKUP_SYMLINK_FOLLOW, link, followAtime, followMtime, wasip1.FstflagsAtim|wasip1.FstflagsMtim)
+
+				newTargetSt, errno := preopen.Stat(file)
+				require.EqualErrno(t, 0, errno)
+				if platform.CompilerSupported() {
+					require.Equal(t, followAtime, newTargetSt.Atim)
+				}
+				require.Equal(t, followMtime, newTargetSt.Mtim)
+
+				newLinkSt, errno := preopen.Lstat(link)
+				require.EqualErrno(t, 0, errno)
+				require.Equal(t, oldLinkSt.Atim, newLinkSt.Atim)
+				require.Equal(t, oldLinkSt.Mtim, newLinkSt.Mtim)
+			})
+
+			t.Run("dangling symlink nofollow succeeds", func(t *testing.T) {
+				callSetTimes(t, wasip1.ErrnoSuccess, 0, danglingLink, newAtime, newMtime, wasip1.FstflagsAtim|wasip1.FstflagsMtim)
+
+				newLinkSt, errno := preopen.Lstat(danglingLink)
+				require.EqualErrno(t, 0, errno)
+				if platform.CompilerSupported() {
+					require.Equal(t, newAtime, newLinkSt.Atim)
+				}
+				require.Equal(t, newMtime, newLinkSt.Mtim)
+			})
+
+			t.Run("dangling symlink follow returns ENOENT", func(t *testing.T) {
+				callSetTimes(t, wasip1.ErrnoNoent, wasip1.LOOKUP_SYMLINK_FOLLOW, danglingLink, newAtime, newMtime, wasip1.FstflagsAtim|wasip1.FstflagsMtim)
+			})
+
+			t.Run("symlink outside preopen nofollow does not modify external target", func(t *testing.T) {
+				outsideFS := sysfs.DirFS(outsideDir)
+				oldOutsideSt, errno := outsideFS.Stat("outside")
+				require.EqualErrno(t, 0, errno)
+
+				callSetTimes(t, wasip1.ErrnoSuccess, 0, outsideLink, newAtime, newMtime, wasip1.FstflagsAtim|wasip1.FstflagsMtim)
+
+				newLinkSt, errno := preopen.Lstat(outsideLink)
+				require.EqualErrno(t, 0, errno)
+				if platform.CompilerSupported() {
+					require.Equal(t, newAtime, newLinkSt.Atim)
+				}
+				require.Equal(t, newMtime, newLinkSt.Mtim)
+
+				newOutsideSt, errno := outsideFS.Stat("outside")
+				require.EqualErrno(t, 0, errno)
+				require.Equal(t, oldOutsideSt.Atim, newOutsideSt.Atim)
+				require.Equal(t, oldOutsideSt.Mtim, newOutsideSt.Mtim)
+			})
+
+			t.Run("regular file nofollow", func(t *testing.T) {
+				callSetTimes(t, wasip1.ErrnoSuccess, 0, file, newAtime, newMtime, wasip1.FstflagsAtim|wasip1.FstflagsMtim)
+
+				newSt, errno := preopen.Lstat(file)
+				require.EqualErrno(t, 0, errno)
+				if platform.CompilerSupported() {
+					require.Equal(t, newAtime, newSt.Atim)
+				}
+				require.Equal(t, newMtime, newSt.Mtim)
+			})
+
+			t.Run("read-only regular file nofollow", func(t *testing.T) {
+				callSetTimes(t, wasip1.ErrnoSuccess, 0, roFile, newAtime, newMtime, wasip1.FstflagsAtim|wasip1.FstflagsMtim)
+
+				newSt, errno := preopen.Lstat(roFile)
+				require.EqualErrno(t, 0, errno)
+				if platform.CompilerSupported() {
+					require.Equal(t, newAtime, newSt.Atim)
+				}
+				require.Equal(t, newMtime, newSt.Mtim)
+			})
+
+			t.Run("directory nofollow", func(t *testing.T) {
+				callSetTimes(t, wasip1.ErrnoSuccess, 0, dir, newAtime, newMtime, wasip1.FstflagsAtim|wasip1.FstflagsMtim)
+
+				newSt, errno := preopen.Lstat(dir)
+				require.EqualErrno(t, 0, errno)
+				if platform.CompilerSupported() {
+					require.Equal(t, newAtime, newSt.Atim)
+				}
+				require.Equal(t, newMtime, newSt.Mtim)
+			})
+
+			t.Run("nonexistent path nofollow returns ENOENT", func(t *testing.T) {
+				callSetTimes(t, wasip1.ErrnoNoent, 0, "nope", newAtime, newMtime, wasip1.FstflagsAtim|wasip1.FstflagsMtim)
+				callSetTimes(t, wasip1.ErrnoNoent, 0, "nope", 0, 0, 0)
+			})
+
+			t.Run("read-only mount nofollow returns EROFS", func(t *testing.T) {
+				roMod, roR, _ := requireProxyModuleWithRuntimeConfig(testCtx, t, engine.cfg, wazero.NewModuleConfig().
+					WithSysWalltime().
+					WithFSConfig(wazero.NewFSConfig().WithReadOnlyDirMount(tmpDir, "")))
+				defer roR.Close(testCtx)
+
+				require.True(t, roMod.Memory().Write(0, []byte(link)))
+				requireErrnoResult(t, wasip1.ErrnoRofs, roMod, wasip1.PathFilestatSetTimesName,
+					uint64(sys.FdPreopen), 0, 0, uint64(len(link)),
+					uint64(newAtime), uint64(newMtime), uint64(wasip1.FstflagsAtim|wasip1.FstflagsMtim))
+			})
+
+			t.Run("custom FS without LutimensFS never follows symlink", func(t *testing.T) {
+				customFS := &noLutimensFS{FS: sysfs.DirFS(tmpDir)}
+				_, hasLutimens := any(customFS).(experimentalsys.LutimensFS)
+				require.False(t, hasLutimens)
+				customFSConfig := wazero.NewFSConfig().(experimentalsysfs.FSConfig).WithSysFSMount(customFS, "")
+				cMod, cR, _ := requireProxyModuleWithRuntimeConfig(testCtx, t, engine.cfg, wazero.NewModuleConfig().
+					WithSysWalltime().
+					WithFSConfig(customFSConfig))
+				defer cR.Close(testCtx)
+
+				oldTargetSt, errno := customFS.Stat(file)
+				require.EqualErrno(t, 0, errno)
+
+				require.True(t, cMod.Memory().Write(0, []byte(link)))
+				requireErrnoResult(t, wasip1.ErrnoNosys, cMod, wasip1.PathFilestatSetTimesName,
+					uint64(sys.FdPreopen), 0, 0, uint64(len(link)),
+					uint64(newAtime), uint64(newMtime), uint64(wasip1.FstflagsAtim|wasip1.FstflagsMtim))
+
+				// Target must remain untouched.
+				newTargetSt, errno := customFS.Stat(file)
+				require.EqualErrno(t, 0, errno)
+				require.Equal(t, oldTargetSt.Atim, newTargetSt.Atim)
+				require.Equal(t, oldTargetSt.Mtim, newTargetSt.Mtim)
+
+				// Regular file still works on custom FS without LutimensFS.
+				fileAtime := int64(523*time.Second + 8*time.Microsecond)
+				fileMtime := int64(623*time.Second + 9*time.Microsecond)
+				require.True(t, cMod.Memory().Write(0, []byte(file)))
+				requireErrnoResult(t, wasip1.ErrnoSuccess, cMod, wasip1.PathFilestatSetTimesName,
+					uint64(sys.FdPreopen), 0, 0, uint64(len(file)),
+					uint64(fileAtime), uint64(fileMtime), uint64(wasip1.FstflagsAtim|wasip1.FstflagsMtim))
+
+				newFileSt, errno := customFS.Stat(file)
+				require.EqualErrno(t, 0, errno)
+				if platform.CompilerSupported() {
+					require.Equal(t, fileAtime, newFileSt.Atim)
+				}
+				require.Equal(t, fileMtime, newFileSt.Mtim)
+			})
+		})
+	}
+}
+
+// noLutimensFS wraps an experimentalsys.FS without exposing LutimensFS,
+// simulating external FS implementations compiled against the base FS interface.
+type noLutimensFS struct {
+	experimentalsys.FS
 }
 
 func Test_pathLink(t *testing.T) {
