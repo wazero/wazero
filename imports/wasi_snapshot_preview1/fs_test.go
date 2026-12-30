@@ -74,6 +74,9 @@ func Test_fdAllocate(t *testing.T) {
 		requireErrnoResult(t, wasip1.ErrnoInval, mod, wasip1.FdAllocateName, uint64(fd), uint64(minusOne), uint64(minusOne))
 		requireErrnoResult(t, wasip1.ErrnoInval, mod, wasip1.FdAllocateName, uint64(fd), 0, uint64(minusOne))
 		requireErrnoResult(t, wasip1.ErrnoInval, mod, wasip1.FdAllocateName, uint64(fd), uint64(minusOne), 0)
+		requireErrnoResult(t, wasip1.ErrnoInval, mod, wasip1.FdAllocateName, uint64(fd), uint64(minusOne), 1)
+		requireErrnoResult(t, wasip1.ErrnoInval, mod, wasip1.FdAllocateName, uint64(fd), 4, uint64(minusOne)-3)
+		requireSizeEqual(10)
 	})
 
 	t.Run("do not change size", func(t *testing.T) {
@@ -110,6 +113,10 @@ func Test_fdAllocate(t *testing.T) {
 ==> wasi_snapshot_preview1.fd_allocate(fd=4,offset=0,len=-1)
 <== errno=EINVAL
 ==> wasi_snapshot_preview1.fd_allocate(fd=4,offset=-1,len=0)
+<== errno=EINVAL
+==> wasi_snapshot_preview1.fd_allocate(fd=4,offset=-1,len=1)
+<== errno=EINVAL
+==> wasi_snapshot_preview1.fd_allocate(fd=4,offset=4,len=-4)
 <== errno=EINVAL
 ==> wasi_snapshot_preview1.fd_allocate(fd=4,offset=0,len=10)
 <== errno=ESUCCESS
