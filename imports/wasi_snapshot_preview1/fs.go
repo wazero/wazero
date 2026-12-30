@@ -83,7 +83,7 @@ func fdAllocateFn(_ context.Context, mod api.Module, params []uint64) experiment
 	}
 
 	tail := int64(offset + length)
-	if tail < 0 {
+	if tail < 0 || uint64(tail) < offset {
 		return experimentalsys.EINVAL
 	}
 
