@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/bits"
 	"runtime"
 	"strconv"
 	"strings"
@@ -76,6 +77,7 @@ var tests = map[string]testCase{
 	"close table exporting module": {f: testCloseTableExportingModule},
 	"huge binary":                  {f: testHugeBinary},
 	"4 GiB memory":                 {f: testFourGiBMemory},
+	"popcnt of narrow signed load": {f: testPopcntNarrowSigned},
 }
 
 func TestEngineCompiler(t *testing.T) {
@@ -2577,6 +2579,54 @@ func testFourGiBMemory(t *testing.T, r wazero.Runtime) {
 				_, err = call(tc.name, tc.params...)
 				require.Error(t, err)
 				require.Contains(t, err.Error(), "out of bounds memory access")
+			}
+		})
+	}
+}
+
+// testPopcntNarrowSigned ensures i32.popcnt only counts 32 bits. A sign-extending load
+// to i32 can also set the upper half of a 64-bit register.
+func testPopcntNarrowSigned(t *testing.T, r wazero.Runtime) {
+	tests := []struct {
+		name         string
+		load, popcnt wasm.Opcode
+		expected     func(v uint16) int
+	}{
+		{"i32.load8_s", wasm.OpcodeI32Load8S, wasm.OpcodeI32Popcnt, func(v uint16) int { return bits.OnesCount32(uint32(int8(v))) }},
+		{"i32.load16_s", wasm.OpcodeI32Load16S, wasm.OpcodeI32Popcnt, func(v uint16) int { return bits.OnesCount32(uint32(int16(v))) }},
+		{"i64.load8_s", wasm.OpcodeI64Load8S, wasm.OpcodeI64Popcnt, func(v uint16) int { return bits.OnesCount64(uint64(int8(v))) }},
+		{"i64.load16_s", wasm.OpcodeI64Load16S, wasm.OpcodeI64Popcnt, func(v uint16) int { return bits.OnesCount64(uint64(int16(v))) }},
+	}
+
+	m := &wasm.Module{
+		TypeSection: []wasm.FunctionType{
+			{Results: []wasm.ValueType{i32}},
+			{Results: []wasm.ValueType{i64}},
+		},
+		MemorySection: &wasm.Memory{Min: 1, Cap: 1, Max: 1, IsMaxEncoded: true},
+		ExportSection: []wasm.Export{{Name: "memory", Type: wasm.ExternTypeMemory, Index: 0}},
+	}
+	for i, tc := range tests {
+		typeIndex := wasm.Index(0)
+		if tc.popcnt == wasm.OpcodeI64Popcnt {
+			typeIndex = 1
+		}
+		m.FunctionSection = append(m.FunctionSection, typeIndex)
+		m.CodeSection = append(m.CodeSection, wasm.Code{Body: []byte{
+			wasm.OpcodeI32Const, 0, tc.load, 0, 0, tc.popcnt, wasm.OpcodeEnd,
+		}})
+		m.ExportSection = append(m.ExportSection, wasm.Export{Name: tc.name, Type: wasm.ExternTypeFunc, Index: wasm.Index(i)})
+	}
+	mod, err := r.Instantiate(testCtx, binaryencoding.EncodeModule(m))
+	require.NoError(t, err)
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, v := range []uint16{0, 1, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xff80, math.MaxUint16} {
+				require.True(t, mod.Memory().WriteUint16Le(0, v))
+				res, err := mod.ExportedFunction(tc.name).Call(testCtx)
+				require.NoError(t, err)
+				require.Equal(t, uint64(tc.expected(v)), res[0], "%#x", v)
 			}
 		})
 	}
