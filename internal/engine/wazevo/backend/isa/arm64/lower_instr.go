@@ -1862,7 +1862,8 @@ func (m *machine) lowerPopcnt(x, result ssa.Value) {
 	//
 
 	rd := m.compiler.VRegOf(result)
-	rn := m.getOperand_NR(m.compiler.ValueDefinition(x), extModeNone)
+	// All 64 bits are counted, so the upper half of an i32, which may contain garbage, must be cleared.
+	rn := m.getOperand_NR(m.compiler.ValueDefinition(x), extModeZeroExtend64)
 
 	rf1 := operandNR(m.compiler.AllocateVReg(ssa.TypeF64))
 	ins := m.allocateInstr()
