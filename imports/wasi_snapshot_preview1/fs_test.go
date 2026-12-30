@@ -4363,6 +4363,32 @@ func Test_pathReadlink(t *testing.T) {
 		}
 	})
 
+	// Like POSIX readlink, a target longer than the buffer is truncated.
+	t.Run("truncates to bufLen", func(t *testing.T) {
+		const buf, resultBufused = 0x100, 0x200
+		targetLen := uint32(len(originalRelativePath))
+		for _, bufLen := range []uint32{1, targetLen - 1, targetLen, targetLen + 1} {
+			t.Run(fmt.Sprintf("bufLen=%d", bufLen), func(t *testing.T) {
+				ok := mem.Write(buf, bytes.Repeat([]byte{'?'}, int(targetLen)+2))
+				require.True(t, ok)
+
+				requireErrnoResult(t, wasip1.ErrnoSuccess, mod, wasip1.PathReadlinkName,
+					uint64(dirFD), uint64(destinationPath), uint64(len(destinationPathName)),
+					buf, uint64(bufLen), resultBufused)
+
+				expected := originalRelativePath[:min(bufLen, targetLen)]
+				size, ok := mem.ReadUint32Le(resultBufused)
+				require.True(t, ok)
+				require.Equal(t, uint32(len(expected)), size)
+
+				// The byte after the result must be untouched.
+				actual, ok := mem.Read(buf, size+1)
+				require.True(t, ok)
+				require.Equal(t, expected+"?", string(actual))
+			})
+		}
+	})
+
 	t.Run("errors", func(t *testing.T) {
 		for _, tc := range []struct {
 			name                                      string
@@ -4373,15 +4399,6 @@ func Test_pathReadlink(t *testing.T) {
 			{expectedErrno: wasip1.ErrnoInval},
 			{expectedErrno: wasip1.ErrnoInval, pathLen: 100},
 			{expectedErrno: wasip1.ErrnoInval, bufLen: 100},
-			{
-				name:          "bufLen too short",
-				expectedErrno: wasip1.ErrnoRange,
-				fd:            dirFD,
-				bufLen:        10,
-				path:          destinationPath,
-				pathLen:       uint32(len(destinationPathName)),
-				buf:           0,
-			},
 			{
 				name:          "path past memory",
 				expectedErrno: wasip1.ErrnoFault,
