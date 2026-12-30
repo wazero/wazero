@@ -6,6 +6,9 @@ import (
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
+// compile-time check to ensure ReadFS implements experimentalsys.LutimensFS.
+var _ experimentalsys.LutimensFS = (*ReadFS)(nil)
+
 type ReadFS struct {
 	experimentalsys.FS
 }
@@ -67,6 +70,11 @@ func (r *ReadFS) Unlink(path string) experimentalsys.Errno {
 
 // Utimens implements the same method as documented on sys.FS
 func (r *ReadFS) Utimens(path string, atim, mtim int64) experimentalsys.Errno {
+	return experimentalsys.EROFS
+}
+
+// Lutimens implements the same method as documented on sys.LutimensFS
+func (r *ReadFS) Lutimens(path string, atim, mtim int64) experimentalsys.Errno {
 	return experimentalsys.EROFS
 }
 

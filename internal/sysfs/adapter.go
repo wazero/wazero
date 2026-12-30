@@ -9,6 +9,9 @@ import (
 	"github.com/tetratelabs/wazero/sys"
 )
 
+// compile-time check to ensure AdaptFS implements experimentalsys.LutimensFS.
+var _ experimentalsys.LutimensFS = (*AdaptFS)(nil)
+
 type AdaptFS struct {
 	FS fs.FS
 }
@@ -88,6 +91,11 @@ func (a *AdaptFS) Unlink(string) experimentalsys.Errno {
 
 // Utimens implements the same method as documented on sys.FS
 func (a *AdaptFS) Utimens(string, int64, int64) experimentalsys.Errno {
+	return experimentalsys.ENOSYS
+}
+
+// Lutimens implements the same method as documented on sys.LutimensFS
+func (a *AdaptFS) Lutimens(string, int64, int64) experimentalsys.Errno {
 	return experimentalsys.ENOSYS
 }
 

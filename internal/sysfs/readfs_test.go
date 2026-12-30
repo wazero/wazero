@@ -112,6 +112,9 @@ func TestReadFS_UtimesNano(t *testing.T) {
 
 	err := testFS.Utimens(path, sys.UTIME_OMIT, sys.UTIME_OMIT)
 	require.EqualErrno(t, sys.EROFS, err)
+
+	err = testFS.Lutimens(path, sys.UTIME_OMIT, sys.UTIME_OMIT)
+	require.EqualErrno(t, sys.EROFS, err)
 }
 
 func TestReadFS_Open_Read(t *testing.T) {

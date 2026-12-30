@@ -91,13 +91,17 @@ func requireProxyModule(t *testing.T, config wazero.ModuleConfig) (api.Module, a
 }
 
 func requireProxyModuleWithContext(ctx context.Context, t *testing.T, config wazero.ModuleConfig) (api.Module, api.Closer, *bytes.Buffer) {
+	return requireProxyModuleWithRuntimeConfig(ctx, t, wazero.NewRuntimeConfig(), config)
+}
+
+func requireProxyModuleWithRuntimeConfig(ctx context.Context, t *testing.T, rConfig wazero.RuntimeConfig, config wazero.ModuleConfig) (api.Module, api.Closer, *bytes.Buffer) {
 	var log bytes.Buffer
 
 	// Set context to one that has an experimental listener
 	ctx = experimental.WithFunctionListenerFactory(ctx,
 		proxy.NewLoggingListenerFactory(&log, logging.LogScopeAll))
 
-	r := wazero.NewRuntime(ctx)
+	r := wazero.NewRuntimeWithConfig(ctx, rConfig)
 
 	wasiModuleCompiled, err := wasi_snapshot_preview1.NewBuilder(r).Compile(ctx)
 	require.NoError(t, err)

@@ -1466,8 +1466,19 @@ func pathFilestatSetTimesFn(_ context.Context, mod api.Module, params []uint64) 
 	if symlinkFollow {
 		return preopen.Utimens(pathName, atim, mtim)
 	}
-	// Otherwise, we need to emulate don't follow by opening the file by path.
-	if f, errno := preopen.OpenFile(pathName, experimentalsys.O_WRONLY, 0); errno != 0 {
+	if lfs, ok := preopen.(experimentalsys.LutimensFS); ok {
+		return lfs.Lutimens(pathName, atim, mtim)
+	}
+	// Fallback for FS implementations that do not implement LutimensFS:
+	// never follow a symbolic link to modify its target.
+	if st, errno := preopen.Lstat(pathName); errno == 0 {
+		if st.Mode&fs.ModeSymlink != 0 {
+			return experimentalsys.ENOSYS
+		}
+	} else if errno != experimentalsys.ENOSYS {
+		return errno
+	}
+	if f, errno := preopen.OpenFile(pathName, experimentalsys.O_WRONLY|experimentalsys.O_NOFOLLOW, 0); errno != 0 {
 		return errno
 	} else {
 		defer f.Close()
