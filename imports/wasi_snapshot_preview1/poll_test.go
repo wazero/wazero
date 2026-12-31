@@ -2,6 +2,7 @@ package wasi_snapshot_preview1_test
 
 import (
 	"io/fs"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -223,9 +224,9 @@ func Test_pollOneoff_Stdin(t *testing.T) {
 `,
 		},
 		{
-			name:            "20ms timeout, fdread on tty (buffer ready): both events are written",
+			name:            "20ms timeout, fdread on tty (buffer ready): only fdread event is written",
 			nsubscriptions:  2,
-			expectedNevents: 2,
+			expectedNevents: 1,
 			stdin:           &ttyStdinFile{StdinFile: sys.StdinFile{Reader: strings.NewReader("test")}},
 			mem: concat(
 				clockNsSub(20*1000*1000),
@@ -237,23 +238,22 @@ func Test_pollOneoff_Stdin(t *testing.T) {
 			expectedMem: []byte{
 				0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, // userdata
 				byte(wasip1.ErrnoSuccess), 0x0, // errno is 16 bit
-				wasip1.EventTypeClock, 0x0, 0x0, 0x0, // 4 bytes for type enum
-				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, // pad to 32
-				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
-				0x0, 0x0,
-
-				0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, // userdata
-				byte(wasip1.ErrnoSuccess), 0x0, // errno is 16 bit
 				wasip1.EventTypeFdRead, 0x0, 0x0, 0x0, // 4 bytes for type enum
 				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, // pad to 32
 				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
 				0x0, 0x0,
 
+				// 32 empty bytes
+				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+
 				'?', // stopped after encoding
 			},
 			expectedLog: `
 ==> wasi_snapshot_preview1.poll_oneoff(in=0,out=128,nsubscriptions=2)
-<== (nevents=2,errno=ESUCCESS)
+<== (nevents=1,errno=ESUCCESS)
 `,
 		},
 		{
@@ -262,7 +262,7 @@ func Test_pollOneoff_Stdin(t *testing.T) {
 			expectedNevents: 2,
 			stdin:           &ttyStdinFile{StdinFile: sys.StdinFile{Reader: strings.NewReader("test")}},
 			mem: concat(
-				clockNsSub(20*1000*1000),
+				clockNsSub(0),
 				fdReadSub,
 			),
 			expectedErrno: wasip1.ErrnoSuccess,
@@ -296,7 +296,7 @@ func Test_pollOneoff_Stdin(t *testing.T) {
 			expectedNevents: 2,
 			stdin:           &sys.StdinFile{Reader: strings.NewReader("test")},
 			mem: concat(
-				clockNsSub(20*1000*1000),
+				clockNsSub(0),
 				fdReadSub,
 			),
 			expectedErrno: wasip1.ErrnoSuccess,
@@ -325,12 +325,12 @@ func Test_pollOneoff_Stdin(t *testing.T) {
 `,
 		},
 		{
-			name:            "1ns timeout, fdread on regular file: both events are written",
+			name:            "1ns timeout, fdread on regular file: only fdread event is written",
 			nsubscriptions:  2,
-			expectedNevents: 2,
+			expectedNevents: 1,
 			stdin:           &sys.StdinFile{Reader: strings.NewReader("test")},
 			mem: concat(
-				clockNsSub(20*1000*1000),
+				clockNsSub(1),
 				fdReadSub,
 			),
 			expectedErrno: wasip1.ErrnoSuccess,
@@ -339,23 +339,22 @@ func Test_pollOneoff_Stdin(t *testing.T) {
 			expectedMem: []byte{
 				0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, // userdata
 				byte(wasip1.ErrnoSuccess), 0x0, // errno is 16 bit
-				wasip1.EventTypeClock, 0x0, 0x0, 0x0, // 4 bytes for type enum
-				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, // pad to 32
-				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
-				0x0, 0x0,
-
-				0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, // userdata
-				byte(wasip1.ErrnoSuccess), 0x0, // errno is 16 bit
 				wasip1.EventTypeFdRead, 0x0, 0x0, 0x0, // 4 bytes for type enum
 				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, // pad to 32
 				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
 				0x0, 0x0,
 
+				// 32 empty bytes
+				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+
 				'?', // stopped after encoding
 			},
 			expectedLog: `
 ==> wasi_snapshot_preview1.poll_oneoff(in=0,out=128,nsubscriptions=2)
-<== (nevents=2,errno=ESUCCESS)
+<== (nevents=1,errno=ESUCCESS)
 `,
 		},
 		{
@@ -395,7 +394,7 @@ func Test_pollOneoff_Stdin(t *testing.T) {
 		{
 			name:            "pollable pipe, multiple subs, events returned out of order",
 			nsubscriptions:  3,
-			expectedNevents: 3,
+			expectedNevents: 2,
 			mem: concat(
 				fdReadSub,
 				clockNsSub(20*1000*1000),
@@ -406,15 +405,7 @@ func Test_pollOneoff_Stdin(t *testing.T) {
 			out:           128, // past in
 			resultNevents: 512, // past out
 			expectedMem: []byte{
-				// Clock is acknowledged first.
-				0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, // userdata
-				byte(wasip1.ErrnoSuccess), 0x0, // errno is 16 bit
-				wasip1.EventTypeClock, 0x0, 0x0, 0x0, // 4 bytes for type enum
-				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
-				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
-				0x0, 0x0,
-
-				// Then an illegal file with custom user data.
+				// An illegal file with custom user data is acknowledged first.
 				0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, // userdata
 				byte(wasip1.ErrnoBadf), 0x0, // errno is 16 bit
 				wasip1.EventTypeFdRead, 0x0, 0x0, 0x0, // 4 bytes for type enum
@@ -431,11 +422,17 @@ func Test_pollOneoff_Stdin(t *testing.T) {
 				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
 				0x0, 0x0,
 
+				// The clock isn't acknowledged, as its timeout wasn't reached.
+				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+				0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+
 				'?', // stopped after encoding
 			},
 			expectedLog: `
 ==> wasi_snapshot_preview1.poll_oneoff(in=0,out=128,nsubscriptions=3)
-<== (nevents=3,errno=ESUCCESS)
+<== (nevents=2,errno=ESUCCESS)
 `,
 		},
 	}
@@ -505,16 +502,16 @@ func Test_pollOneoff_Zero(t *testing.T) {
 	expectedMem := []byte{
 		0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, // userdata
 		byte(wasip1.ErrnoSuccess), 0x0, // errno is 16 bit
-		wasip1.EventTypeClock, 0x0, 0x0, 0x0, // 4 bytes for type enum
-		0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
-		0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
-
-		0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, // userdata
-		byte(wasip1.ErrnoSuccess), 0x0, // errno is 16 bit
 		wasip1.EventTypeFdRead, 0x0, 0x0, 0x0, // 4 bytes for type enum
 		0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, // pad to 32
 		0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
 		0x0, 0x0,
+
+		// The clock isn't acknowledged, as its timeout wasn't reached.
+		0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+		0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+		0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+		0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
 
 		'?', // stopped after encoding
 	}
@@ -529,7 +526,7 @@ func Test_pollOneoff_Zero(t *testing.T) {
 	// Events should be written on success regardless of nested failure.
 	nevents, ok := mod.Memory().ReadUint32Le(resultNevents)
 	require.True(t, ok)
-	require.Equal(t, uint32(2), nevents)
+	require.Equal(t, uint32(1), nevents)
 
 	// second run: simulate no more data on the fd
 	poller.ready = false
@@ -788,6 +785,208 @@ func Test_pollOneoff_NonStdinPollableTimeoutBudget(t *testing.T) {
 	require.Equal(t, uint32(1), nevents)
 }
 
+// Test_pollOneoff_Clock verifies that a clock is only reported once its timeout
+// is reached, and only waited for when no other subscription has an event.
+//
+// Neither pollableFile nor the Nanosleep used here block, so this can use long
+// timeouts and verify the exact time poll_oneoff asked to wait.
+func Test_pollOneoff_Clock(t *testing.T) {
+	tmpDir := t.TempDir()
+	require.NoError(t, os.WriteFile(tmpDir+"/test.txt", []byte("data"), 0o600))
+
+	const hourMillis = int32(time.Hour / time.Millisecond)
+
+	// Subscriptions are identified in events by the first byte of userdata.
+	const clock1, clock2, read, write = 1, 2, 3, 4
+	clockSub := func(id byte, timeout uint64) []byte {
+		return withUserDataID(id, clockNsSub(timeout))
+	}
+
+	tests := []struct {
+		name            string
+		ready, nonblock bool // state of the file subscribed to
+		subs            func(fd byte) []byte
+		expectedEvents  []pollEvent
+		expectedPolls   []int32 // timeoutMillis of each File.Poll
+		expectedSleeps  []int64 // ns of each Nanosleep
+	}{
+		{
+			name:  "1h clock, blocking fd_read ready",
+			ready: true,
+			subs: func(fd byte) []byte {
+				return concat(clockSub(clock1, uint64(time.Hour)), withUserDataID(read, fdReadSubFd(fd)))
+			},
+			expectedEvents: []pollEvent{{read, wasip1.ErrnoSuccess, wasip1.EventTypeFdRead}},
+			expectedPolls:  []int32{hourMillis},
+		},
+		{
+			name:     "1h clock, non-blocking fd_read ready",
+			ready:    true,
+			nonblock: true,
+			subs: func(fd byte) []byte {
+				return concat(clockSub(clock1, uint64(time.Hour)), withUserDataID(read, fdReadSubFd(fd)))
+			},
+			expectedEvents: []pollEvent{{read, wasip1.ErrnoSuccess, wasip1.EventTypeFdRead}},
+		},
+		{
+			name: "1h clock, fd_write unsupported",
+			subs: func(fd byte) []byte {
+				return concat(clockSub(clock1, uint64(time.Hour)), withUserDataID(write, fdWriteSubFd(fd)))
+			},
+			expectedEvents: []pollEvent{{write, wasip1.ErrnoNotsup, wasip1.EventTypeFdWrite}},
+		},
+		{
+			name: "1h clock, blocking fd_read idle, fd_write unsupported: fd_read is only peeked",
+			subs: func(fd byte) []byte {
+				return concat(
+					clockSub(clock1, uint64(time.Hour)),
+					withUserDataID(read, fdReadSubFd(fd)),
+					withUserDataID(write, fdWriteSubFd(fd)),
+				)
+			},
+			expectedEvents: []pollEvent{{write, wasip1.ErrnoNotsup, wasip1.EventTypeFdWrite}},
+			expectedPolls:  []int32{0},
+		},
+		{
+			name:  "max uint64 clock, blocking fd_read ready",
+			ready: true,
+			subs: func(fd byte) []byte {
+				return concat(clockSub(clock1, math.MaxUint64), withUserDataID(read, fdReadSubFd(fd)))
+			},
+			expectedEvents: []pollEvent{{read, wasip1.ErrnoSuccess, wasip1.EventTypeFdRead}},
+			expectedPolls:  []int32{math.MaxInt32},
+		},
+		{
+			name: "50 day clock, blocking fd_read idle: polled in parts, as millis overflow int32",
+			subs: func(fd byte) []byte {
+				return concat(clockSub(clock1, uint64(50*24*time.Hour)), withUserDataID(read, fdReadSubFd(fd)))
+			},
+			expectedEvents: []pollEvent{{clock1, wasip1.ErrnoSuccess, wasip1.EventTypeClock}},
+			expectedPolls:  []int32{math.MaxInt32, math.MaxInt32, 50*24*3_600_000 - 2*math.MaxInt32},
+		},
+		{
+			name: "1ns clock, blocking fd_read idle: rounded up to 1ms",
+			subs: func(fd byte) []byte {
+				return concat(clockSub(clock1, 1), withUserDataID(read, fdReadSubFd(fd)))
+			},
+			expectedEvents: []pollEvent{{clock1, wasip1.ErrnoSuccess, wasip1.EventTypeClock}},
+			expectedPolls:  []int32{1},
+		},
+		{
+			name: "0ns clock, blocking fd_read idle",
+			subs: func(fd byte) []byte {
+				return concat(clockSub(clock1, 0), withUserDataID(read, fdReadSubFd(fd)))
+			},
+			expectedEvents: []pollEvent{{clock1, wasip1.ErrnoSuccess, wasip1.EventTypeClock}},
+			expectedPolls:  []int32{0},
+		},
+		{
+			name:  "0ns clock, blocking fd_read ready: both occurred",
+			ready: true,
+			subs: func(fd byte) []byte {
+				return concat(clockSub(clock1, 0), withUserDataID(read, fdReadSubFd(fd)))
+			},
+			expectedEvents: []pollEvent{
+				{clock1, wasip1.ErrnoSuccess, wasip1.EventTypeClock},
+				{read, wasip1.ErrnoSuccess, wasip1.EventTypeFdRead},
+			},
+			expectedPolls: []int32{0},
+		},
+		{
+			name: "1h clock only",
+			subs: func(byte) []byte {
+				return clockSub(clock1, uint64(time.Hour))
+			},
+			expectedEvents: []pollEvent{{clock1, wasip1.ErrnoSuccess, wasip1.EventTypeClock}},
+			expectedSleeps: []int64{int64(time.Hour)},
+		},
+		{
+			name: "2h and 1h clocks only: the earliest is reported",
+			subs: func(byte) []byte {
+				return concat(clockSub(clock1, uint64(2*time.Hour)), clockSub(clock2, uint64(time.Hour)))
+			},
+			expectedEvents: []pollEvent{{clock2, wasip1.ErrnoSuccess, wasip1.EventTypeClock}},
+			expectedSleeps: []int64{int64(time.Hour)},
+		},
+		{
+			name: "2h and 1h clocks, blocking fd_read idle: the earliest is reported",
+			subs: func(fd byte) []byte {
+				return concat(
+					clockSub(clock1, uint64(2*time.Hour)),
+					clockSub(clock2, uint64(time.Hour)),
+					withUserDataID(read, fdReadSubFd(fd)),
+				)
+			},
+			expectedEvents: []pollEvent{{clock2, wasip1.ErrnoSuccess, wasip1.EventTypeClock}},
+			expectedPolls:  []int32{hourMillis},
+		},
+	}
+
+	for _, tt := range tests {
+		tc := tt
+		t.Run(tc.name, func(t *testing.T) {
+			var sleeps []int64
+			mod, r, _ := requireProxyModule(t, wazero.NewModuleConfig().
+				WithFSConfig(wazero.NewFSConfig().WithDirMount(tmpDir, "/")).
+				WithNanosleep(func(ns int64) { sleeps = append(sleeps, ns) }))
+			defer r.Close(testCtx)
+
+			fd := requirePollOpenFile(t, mod, "test.txt")
+			entry, ok := mod.(*wasm.ModuleInstance).Sys.FS().LookupFile(fd)
+			require.True(t, ok)
+			// Close the real file, as Windows may not delete it while open.
+			require.EqualErrno(t, 0, entry.File.Close())
+			poller := &pollableFile{ready: tc.ready}
+			entry.File = poller
+			if tc.nonblock {
+				entry.File = &nonblockPollableFile{poller}
+			}
+
+			maskMemory(t, mod, 1024)
+
+			subs := tc.subs(byte(fd))
+			nsubscriptions := uint32(len(subs) / 48)
+			out := uint32(256) // past in
+			resultNevents := uint32(512)
+			require.True(t, mod.Memory().Write(0, subs))
+
+			requireErrnoResult(t, wasip1.ErrnoSuccess, mod, wasip1.PollOneoffName,
+				uint64(0), uint64(out), uint64(nsubscriptions), uint64(resultNevents))
+
+			nevents, ok := mod.Memory().ReadUint32Le(resultNevents)
+			require.True(t, ok)
+			require.True(t, nevents <= nsubscriptions)
+			outMem, ok := mod.Memory().Read(out, nsubscriptions*32)
+			require.True(t, ok)
+
+			var events []pollEvent
+			for i := uint32(0); i < nevents; i++ {
+				evt := outMem[i*32:]
+				events = append(events, pollEvent{evt[0], wasip1.Errno(evt[8]), evt[10]})
+			}
+			require.Equal(t, tc.expectedEvents, events)
+			// Memory past the last event is zeroed.
+			require.Equal(t, make([]byte, (nsubscriptions-nevents)*32), outMem[nevents*32:])
+
+			require.Equal(t, tc.expectedPolls, poller.timeouts)
+			require.Equal(t, tc.expectedSleeps, sleeps)
+		})
+	}
+}
+
+// pollEvent is the subset of an event written by poll_oneoff.
+type pollEvent struct {
+	userDataID byte // first byte of userdata
+	errno      wasip1.Errno
+	eventType  byte
+}
+
+// withUserDataID replaces the first byte of the subscription's userdata.
+func withUserDataID(id byte, sub []byte) []byte {
+	sub[0] = id
+	return sub
+}
+
 func requirePollOpenFile(t *testing.T, mod api.Module, name string) int32 {
 	fsc := mod.(*wasm.ModuleInstance).Sys.FS()
 	preopen, ok := fsc.LookupFile(sys.FdPreopen)
@@ -918,6 +1117,21 @@ func (p *pollableFile) Poll(flag experimentalsys.Pflag, timeoutMillis int32) (re
 		time.Sleep(p.sleep)
 	}
 	return p.ready, p.errno
+}
+
+// nonblockPollableFile is a pollableFile in non-blocking mode.
+type nonblockPollableFile struct {
+	*pollableFile
+}
+
+// IsNonblock implements the same method as documented on experimentalsys.PollableFile
+func (*nonblockPollableFile) IsNonblock() bool {
+	return true
+}
+
+// SetNonblock implements the same method as documented on experimentalsys.PollableFile
+func (*nonblockPollableFile) SetNonblock(bool) experimentalsys.Errno {
+	return experimentalsys.ENOSYS
 }
 
 func fdWriteSubFd(fd byte) []byte {

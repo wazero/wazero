@@ -2,6 +2,7 @@ package wasi_snapshot_preview1
 
 import (
 	"context"
+	"math"
 	"time"
 
 	"github.com/tetratelabs/wazero/api"
@@ -73,8 +74,8 @@ func pollOneoffFn(_ context.Context, mod api.Module, params []uint64) sys.Errno 
 		return sys.EFAULT
 	}
 
-	// Eagerly write the number of events which will equal subscriptions unless
-	// there's a fault in parsing (not processing).
+	// Eagerly write the number of events to ensure resultNevents is in range.
+	// This is overwritten below when not all subscriptions have an event.
 	if !mod.Memory().WriteUint32Le(resultNevents, nsubscriptions) {
 		return sys.EFAULT
 	}
@@ -88,9 +89,13 @@ func pollOneoffFn(_ context.Context, mod api.Module, params []uint64) sys.Errno 
 		evt  *event
 		file sys.File
 	}
+	// clockSubs are clock subscriptions which haven't occurred, yet.
+	var clockSubs []struct {
+		evt     *event
+		timeout time.Duration
+	}
 	// The timeout is initialized at max Duration, the loop will find the minimum.
-	const noTimeout = time.Duration(1<<63 - 1)
-	timeout := noTimeout
+	timeout := time.Duration(math.MaxInt64)
 	// Count of all the subscriptions that have been already written back to outBuf.
 	// nevents*32 returns at all times the offset where the next event should be written:
 	// this way we ensure that there are no gaps between records.
@@ -114,18 +119,25 @@ func pollOneoffFn(_ context.Context, mod api.Module, params []uint64) sys.Errno 
 		}
 
 		switch eventType {
-		case wasip1.EventTypeClock: // handle later
+		case wasip1.EventTypeClock:
 			newTimeout, err := processClockEvent(argBuf)
 			if err != 0 {
 				return err
+			}
+			if newTimeout == 0 { // already occurred
+				writeEvent(outBuf[outOffset:], evt)
+				nevents++
+				continue
 			}
 			// Min timeout.
 			if newTimeout < timeout {
 				timeout = newTimeout
 			}
-			// Ack the clock event to the outBuf.
-			writeEvent(outBuf[outOffset:], evt)
-			nevents++
+			// Do not ack yet, as another event may occur before the timeout.
+			clockSubs = append(clockSubs, struct {
+				evt     *event
+				timeout time.Duration
+			}{evt, newTimeout})
 		case wasip1.EventTypeFdRead:
 			fd := int32(le.Uint32(argBuf))
 			if fd < 0 {
@@ -163,50 +175,71 @@ func pollOneoffFn(_ context.Context, mod api.Module, params []uint64) sys.Errno 
 		}
 	}
 
-	sysCtx := mod.(*wasm.ModuleInstance).Sys
-	if nevents == nsubscriptions {
-		// We already wrote back all the results. We already wrote this number
-		// earlier to offset `resultNevents`.
-		// We only need to observe the timeout (lowered only by clock subscriptions)
-		// and return.
-		if timeout != noTimeout && timeout > 0 {
-			sysCtx.Nanosleep(int64(timeout))
-		}
-		return 0
-	}
-
 	// Wait for the timeout to expire, or for data to become available on
 	// each blocking fd subscriber. The remaining time budget is tracked
-	// across iterations so total wall time never exceeds the timeout.
+	// across iterations so the total time requested never exceeds the timeout,
+	// except to round up to a millisecond. Once there is any event, the budget
+	// is zero, so that the remaining subscribers are checked without blocking.
 	remaining := timeout
+	if nevents > 0 {
+		remaining = 0
+	}
+	// timedOut is true when the whole timeout elapsed.
+	timedOut := false
+	if nevents == 0 && len(blockingPollSubs) == 0 {
+		// There are only clocks, so there's nothing to poll.
+		mod.(*wasm.ModuleInstance).Sys.Nanosleep(int64(timeout))
+		timedOut = true
+	}
 	for _, sub := range blockingPollSubs {
 		p, ok := sub.file.(sys.Pollable)
 		if !ok {
 			sub.evt.errno = wasip1.ErrnoNotsup
 			writeEvent(outBuf[nevents*32:], sub.evt)
 			nevents++
+			remaining = 0
 			continue
 		}
-		start := time.Now()
-		ready, errno := p.Poll(sys.POLLIN, int32(remaining.Milliseconds()))
+		millis := pollMillis(remaining)
+		ready, errno := p.Poll(sys.POLLIN, millis)
+		// Not ready means the time requested elapsed. Poll again if that was
+		// less than remaining, as it can exceed what fits in timeoutMillis.
+		for !ready && errno == 0 && remaining > 0 {
+			remaining -= min(remaining, time.Duration(millis)*time.Millisecond)
+			if remaining == 0 {
+				timedOut = true
+				break
+			}
+			millis = pollMillis(remaining)
+			ready, errno = p.Poll(sys.POLLIN, millis)
+		}
 		switch errno {
 		case 0:
 			if ready {
 				sub.evt.errno = 0
 				writeEvent(outBuf[nevents*32:], sub.evt)
 				nevents++
+				remaining = 0
 			}
 		case sys.ENOSYS, sys.ENOTSUP:
 			sub.evt.errno = wasip1.ErrnoNotsup
 			writeEvent(outBuf[nevents*32:], sub.evt)
 			nevents++
+			remaining = 0
 		default:
 			return errno
 		}
-		if elapsed := time.Since(start); elapsed < remaining {
-			remaining -= elapsed
-		} else {
-			remaining = 0
+	}
+
+	// Ack only the clocks with the earliest timeout, and only if we waited for
+	// all of it. Otherwise, another event occurred first. This intentionally
+	// doesn't measure time, so that results don't depend on scheduling delays.
+	if timedOut {
+		for _, sub := range clockSubs {
+			if sub.timeout == timeout {
+				writeEvent(outBuf[nevents*32:], sub.evt)
+				nevents++
+			}
 		}
 	}
 
@@ -244,8 +277,19 @@ func processClockEvent(inBuf []byte) (time.Duration, sys.Errno) {
 		// unaffected. Since this function only supports relative timeout, we can
 		// skip name ID validation and use a single sleep function.
 
-		return time.Duration(timeout), 0
+		// Guests can use the max uint64 to mean forever: don't overflow.
+		return time.Duration(min(timeout, math.MaxInt64)), 0
 	}
+}
+
+// pollMillis converts a non-negative duration to the timeoutMillis parameter of
+// sys.Pollable. This rounds up, so that polling doesn't end before the duration,
+// and limits the result to max int32, as a negative value blocks forever.
+func pollMillis(d time.Duration) int32 {
+	if d >= math.MaxInt32*time.Millisecond {
+		return math.MaxInt32
+	}
+	return int32((d + time.Millisecond - 1) / time.Millisecond)
 }
 
 // isNonblock returns true if the file implements PollableFile and is in
