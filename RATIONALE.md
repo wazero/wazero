@@ -1346,6 +1346,9 @@ relative clock subscriptions. In our implementation we use `sys.Nanosleep()`
 for this purpose in most cases, except when polling for interactive input
 from `os.Stdin` (see more details below).
 
+A clock event is only written when its timeout is reached. If another event
+occurs first, `poll_oneoff` returns without waiting for the clock.
+
 ### FdRead and FdWrite Subscriptions
 
 When subscribing a file descriptor (except `Stdin`) for reads or writes,
