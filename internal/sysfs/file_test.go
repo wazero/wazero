@@ -831,6 +831,37 @@ func requirePwrite(t *testing.T, f experimentalsys.File, buf []byte, off int64) 
 	require.Equal(t, len(buf), n)
 }
 
+func TestFilePwriteAppend(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("pwrite on an append handle is not implemented on Windows")
+	}
+
+	fPath := path.Join(t.TempDir(), wazeroFile)
+	require.NoError(t, os.WriteFile(fPath, []byte("ABCDEF"), 0o600))
+
+	f, errno := OpenOSFile(fPath, experimentalsys.O_RDWR|experimentalsys.O_APPEND, 0o600)
+	defer f.Close()
+	require.EqualErrno(t, 0, errno)
+	require.True(t, f.IsAppend())
+
+	// Position the file offset away from the end to ensure the offset is kept.
+	newOffset, errno := f.Seek(2, io.SeekStart)
+	require.EqualErrno(t, 0, errno)
+	require.Equal(t, int64(2), newOffset)
+
+	requirePwrite(t, f, []byte("Z"), 4)
+
+	// The write is placed at the requested offset, and the file offset is
+	// unchanged by pwrite.
+	b, err := os.ReadFile(fPath)
+	require.NoError(t, err)
+	require.Equal(t, "ABCDZF", string(b))
+
+	newOffset, errno = f.Seek(0, io.SeekCurrent)
+	require.EqualErrno(t, 0, errno)
+	require.Equal(t, int64(2), newOffset)
+}
+
 func TestFileWrite_empty(t *testing.T) {
 	// sys.FS doesn't support writes, and there is no other built-in
 	// implementation except os.File.

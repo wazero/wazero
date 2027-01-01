@@ -50,6 +50,11 @@ func writeFd(uintptr, []byte) (int, sys.Errno) {
 	return -1, sys.ENOSYS
 }
 
+// pwriteAppend is not implemented on Windows, so this reports ENOSYS.
+func pwriteAppend(uintptr, []byte, int64) (int, sys.Errno) {
+	return -1, sys.ENOSYS
+}
+
 func readSocket(h uintptr, buf []byte) (int, sys.Errno) {
 	// Poll the socket to ensure that we never perform a blocking/overlapped Read.
 	//

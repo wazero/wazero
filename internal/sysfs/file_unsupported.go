@@ -26,3 +26,9 @@ func readFd(fd uintptr, buf []byte) (int, sys.Errno) {
 func writeFd(fd uintptr, buf []byte) (int, sys.Errno) {
 	return -1, sys.ENOSYS
 }
+
+// pwriteAppend is not implemented on unsupported platforms, so this reports
+// ENOSYS.
+func pwriteAppend(uintptr, []byte, int64) (int, sys.Errno) {
+	return -1, sys.ENOSYS
+}

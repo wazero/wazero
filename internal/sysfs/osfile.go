@@ -265,7 +265,14 @@ func (f *osFile) Write(buf []byte) (n int, errno experimentalsys.Errno) {
 
 // Pwrite implements the same method as documented on sys.File
 func (f *osFile) Pwrite(buf []byte, off int64) (n int, errno experimentalsys.Errno) {
-	if n, errno = pwrite(f.file, buf, off); errno != 0 {
+	if f.IsAppend() {
+		// (*os.File).WriteAt refuses files opened with O_APPEND, but pwrite(2)
+		// allows them, so avoid that check for append descriptors.
+		n, errno = pwriteAppend(f.fd, buf, off)
+	} else {
+		n, errno = pwrite(f.file, buf, off)
+	}
+	if errno != 0 {
 		// Defer validation overhead until we've already had an error.
 		errno = fileError(f, f.closed, errno)
 	}
