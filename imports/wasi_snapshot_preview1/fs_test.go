@@ -3850,6 +3850,18 @@ func Test_pathOpen(t *testing.T) {
 `,
 		},
 		{
+			name:          "sysfs.ReadFS O_CREAT RIGHT_FD_READ",
+			fs:            readFS,
+			oflags:        wasip1.O_CREAT,
+			rights:        wasip1.RIGHT_FD_READ,
+			expectedErrno: wasip1.ErrnoRofs,
+			path:          func(*testing.T) string { return "creat" },
+			expectedLog: `
+==> wasi_snapshot_preview1.path_open(fd=3,dirflags=,path=creat,oflags=CREAT,fs_rights_base=FD_READ,fs_rights_inheriting=,fdflags=)
+<== (opened_fd=,errno=EROFS)
+`,
+		},
+		{
 			name:   "sysfs.DirFS O_CREAT",
 			fs:     writeFS,
 			path:   func(t *testing.T) (file string) { return "creat" },
@@ -3939,6 +3951,18 @@ func Test_pathOpen(t *testing.T) {
 			expectedLog: `
 ==> wasi_snapshot_preview1.path_open(fd=3,dirflags=,path=trunc,oflags=TRUNC,fs_rights_base=,fs_rights_inheriting=,fdflags=)
 <== (opened_fd=,errno=ENOSYS)
+`,
+		},
+		{
+			name:          "sysfs.ReadFS O_TRUNC RIGHT_FD_READ",
+			fs:            readFS,
+			oflags:        wasip1.O_TRUNC,
+			rights:        wasip1.RIGHT_FD_READ,
+			expectedErrno: wasip1.ErrnoRofs,
+			path:          func(*testing.T) string { return "trunc" },
+			expectedLog: `
+==> wasi_snapshot_preview1.path_open(fd=3,dirflags=,path=trunc,oflags=TRUNC,fs_rights_base=FD_READ,fs_rights_inheriting=,fdflags=)
+<== (opened_fd=,errno=EROFS)
 `,
 		},
 		{

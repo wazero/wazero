@@ -23,6 +23,24 @@ func (r *ReadFS) OpenFile(path string, flag experimentalsys.Oflag, perm fs.FileM
 	default: // sys.O_RDONLY (integer zero) so we are ok!
 	}
 
+	// Truncating is a write, even when the file is opened for reads.
+	if flag&experimentalsys.O_TRUNC != 0 {
+		return nil, experimentalsys.EROFS
+	}
+
+	// As with any read-only mount, O_CREAT only opens files that exist.
+	if flag&experimentalsys.O_CREAT != 0 {
+		switch st, errno := r.FS.Stat(path); {
+		case errno == experimentalsys.ENOENT:
+			return nil, experimentalsys.EROFS
+		case errno == 0 && flag&experimentalsys.O_EXCL != 0:
+			return nil, experimentalsys.EEXIST
+		case errno == 0 && st.Mode.IsDir():
+			return nil, experimentalsys.EISDIR
+		}
+		flag &^= experimentalsys.O_CREAT
+	}
+
 	f, errno := r.FS.OpenFile(path, flag, perm)
 	if errno != 0 {
 		return nil, errno

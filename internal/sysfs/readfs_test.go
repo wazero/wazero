@@ -180,6 +180,61 @@ func TestReadFS_Open_Read(t *testing.T) {
 	}
 }
 
+// flagsFS records the flags of OpenFile.
+type flagsFS struct {
+	sys.FS
+	flags sys.Oflag
+}
+
+func (f *flagsFS) OpenFile(path string, flag sys.Oflag, perm fs.FileMode) (sys.File, sys.Errno) {
+	f.flags |= flag
+	return f.FS.OpenFile(path, flag, perm)
+}
+
+func TestReadFS_Open_CreateTruncate(t *testing.T) {
+	tests := []struct {
+		name, path    string
+		flag          sys.Oflag
+		expectedErrno sys.Errno
+	}{
+		{name: "O_CREAT missing", path: "missing", flag: sys.O_CREAT, expectedErrno: sys.EROFS},
+		{name: "O_CREAT existing", path: "file", flag: sys.O_CREAT},
+		{name: "O_CREAT|O_EXCL missing", path: "missing", flag: sys.O_CREAT | sys.O_EXCL, expectedErrno: sys.EROFS},
+		{name: "O_CREAT|O_EXCL existing", path: "file", flag: sys.O_CREAT | sys.O_EXCL, expectedErrno: sys.EEXIST},
+		{name: "O_CREAT directory", path: "dir", flag: sys.O_CREAT, expectedErrno: sys.EISDIR},
+		{name: "O_TRUNC", path: "file", flag: sys.O_TRUNC, expectedErrno: sys.EROFS},
+		{name: "O_CREAT|O_TRUNC", path: "file", flag: sys.O_CREAT | sys.O_TRUNC, expectedErrno: sys.EROFS},
+	}
+
+	for _, tt := range tests {
+		tc := tt
+		t.Run(tc.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			require.NoError(t, os.WriteFile(joinPath(tmpDir, "file"), []byte("wazero"), 0o600))
+			require.NoError(t, os.Mkdir(joinPath(tmpDir, "dir"), 0o700))
+			writeable := &flagsFS{FS: DirFS(tmpDir)}
+			testFS := &ReadFS{FS: writeable}
+
+			f, errno := testFS.OpenFile(tc.path, sys.O_RDONLY|tc.flag, 0o600)
+			require.EqualErrno(t, tc.expectedErrno, errno)
+			if errno == 0 {
+				require.EqualErrno(t, 0, f.Close())
+			}
+
+			// Even if the file is removed meanwhile, nothing can create it again.
+			require.Equal(t, sys.O_RDONLY, writeable.flags&(sys.O_CREAT|sys.O_TRUNC))
+
+			// The host directory must not change.
+			entries, err := os.ReadDir(tmpDir)
+			require.NoError(t, err)
+			require.Equal(t, 2, len(entries))
+			b, err := os.ReadFile(joinPath(tmpDir, "file"))
+			require.NoError(t, err)
+			require.Equal(t, "wazero", string(b))
+		})
+	}
+}
+
 func TestReadFS_Stat(t *testing.T) {
 	tmpDir := t.TempDir()
 	require.NoError(t, fstest.WriteTestFiles(tmpDir))
