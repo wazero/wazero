@@ -935,6 +935,16 @@ operatorSwitch:
 	case wasm.OpcodeTypedSelect:
 		// Skips two bytes: vector size fixed to 1, and the value type for select.
 		c.pc += 2
+		switch c.body[c.pc] {
+		case wasm.RefPrefixNullable, wasm.RefPrefixNonNullable:
+			// The reference prefix is followed by a LEB128 heap type.
+			c.br.Reset(c.body[c.pc+1:])
+			_, num, err := leb128.DecodeInt33AsInt64(c.br)
+			if err != nil {
+				return fmt.Errorf("failed to read heap type for typed select: %w", err)
+			}
+			c.pc += num
+		}
 		// If it is on the unreachable state, ignore the instruction.
 		if c.unreachableState.on {
 			break operatorSwitch

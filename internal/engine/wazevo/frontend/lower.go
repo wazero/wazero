@@ -1184,7 +1184,18 @@ func (c *Compiler) lowerCurrentOpcode() {
 
 	case wasm.OpcodeSelect, wasm.OpcodeTypedSelect:
 		if op == wasm.OpcodeTypedSelect {
-			state.pc += 2 // ignores the type which is only needed during validation.
+			// Ignores the type which is only needed during validation: the vector size fixed to 1, and the value type.
+			state.pc += 2
+			switch c.wasmFunctionBody[state.pc] {
+			case wasm.RefPrefixNullable, wasm.RefPrefixNonNullable:
+				// The reference prefix is followed by a LEB128 heap type.
+				c.br.Reset(c.wasmFunctionBody[state.pc+1:])
+				_, num, err := leb128.DecodeInt33AsInt64(c.br)
+				if err != nil {
+					panic(err) // shouldn't be reached since compilation comes after validation.
+				}
+				state.pc += int(num)
+			}
 		}
 
 		if state.unreachable {

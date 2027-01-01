@@ -254,3 +254,104 @@ func TestBrOnNonNull(t *testing.T) {
 		})
 	}
 }
+
+// TestTypedSelectLongFormRefType ensures that both engines skip the whole type immediate of a typed select
+// when the type is a reference prefix followed by a LEB128 heap type, rather than a single byte.
+func TestTypedSelectLongFormRefType(t *testing.T) {
+	const nullable, nonNullable = wasm.RefPrefixNullable, wasm.RefPrefixNonNullable
+
+	tests := []struct {
+		name string
+		body []byte
+		exp  uint64
+	}{
+		{
+			name: "shorthand funcref",
+			body: []byte{
+				wasm.OpcodeRefNull, 0x70, wasm.OpcodeRefNull, 0x70, wasm.OpcodeI32Const, 1,
+				wasm.OpcodeTypedSelect, 1, 0x70,
+				wasm.OpcodeRefIsNull, wasm.OpcodeEnd,
+			},
+			exp: 1,
+		},
+		{
+			name: "ref null func",
+			body: []byte{
+				wasm.OpcodeRefNull, 0x70, wasm.OpcodeRefNull, 0x70, wasm.OpcodeI32Const, 1,
+				wasm.OpcodeTypedSelect, 1, nullable, 0x70,
+				wasm.OpcodeRefIsNull, wasm.OpcodeEnd,
+			},
+			exp: 1,
+		},
+		{
+			name: "ref null extern",
+			body: []byte{
+				wasm.OpcodeRefNull, 0x6f, wasm.OpcodeRefNull, 0x6f, wasm.OpcodeI32Const, 1,
+				wasm.OpcodeTypedSelect, 1, nullable, 0x6f,
+				wasm.OpcodeRefIsNull, wasm.OpcodeEnd,
+			},
+			exp: 1,
+		},
+		{
+			name: "ref func",
+			body: []byte{
+				wasm.OpcodeRefFunc, 0, wasm.OpcodeRefFunc, 0, wasm.OpcodeI32Const, 1,
+				wasm.OpcodeTypedSelect, 1, nonNullable, 0x70,
+				wasm.OpcodeRefIsNull, wasm.OpcodeEnd,
+			},
+			exp: 0,
+		},
+		{
+			name: "ref null type index",
+			body: []byte{
+				wasm.OpcodeRefNull, 0, wasm.OpcodeRefNull, 0, wasm.OpcodeI32Const, 1,
+				wasm.OpcodeTypedSelect, 1, nullable, 0,
+				wasm.OpcodeRefIsNull, wasm.OpcodeEnd,
+			},
+			exp: 1,
+		},
+		{
+			name: "ref null type index in multiple bytes",
+			body: []byte{
+				wasm.OpcodeRefNull, 0, wasm.OpcodeRefNull, 0, wasm.OpcodeI32Const, 1,
+				wasm.OpcodeTypedSelect, 1, nullable, 0x80, 0x80, 0x00,
+				wasm.OpcodeRefIsNull, wasm.OpcodeEnd,
+			},
+			exp: 1,
+		},
+		{
+			name: "unreachable",
+			body: []byte{
+				wasm.OpcodeI32Const, 7, wasm.OpcodeReturn,
+				wasm.OpcodeRefNull, 0x70, wasm.OpcodeRefNull, 0x70, wasm.OpcodeI32Const, 1,
+				wasm.OpcodeTypedSelect, 1, nullable, 0x70,
+				wasm.OpcodeRefIsNull, wasm.OpcodeEnd,
+			},
+			exp: 7,
+		},
+	}
+
+	for _, cfg := range typedFuncRefsConfigs() {
+		t.Run(cfg.name, func(t *testing.T) {
+			for _, tc := range tests {
+				t.Run(tc.name, func(t *testing.T) {
+					ctx := context.Background()
+					r := wazero.NewRuntimeWithConfig(ctx, cfg.config)
+					defer r.Close(ctx)
+
+					inst, err := r.Instantiate(ctx, binaryencoding.EncodeModule(&wasm.Module{
+						TypeSection:     []wasm.FunctionType{{Results: []wasm.ValueType{wasm.ValueTypeI32}}},
+						FunctionSection: []wasm.Index{0},
+						CodeSection:     []wasm.Code{{Body: tc.body}},
+						ExportSection:   []wasm.Export{{Name: "f", Type: wasm.ExternTypeFunc, Index: 0}},
+					}))
+					require.NoError(t, err)
+
+					results, err := inst.ExportedFunction("f").Call(ctx)
+					require.NoError(t, err)
+					require.Equal(t, []uint64{tc.exp}, results)
+				})
+			}
+		})
+	}
+}
