@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path"
+	"runtime"
 	"testing"
 	gofstest "testing/fstest"
 	"time"
@@ -1649,6 +1650,83 @@ func Test_fdPwrite(t *testing.T) {
 			require.Equal(t, tc.expectedContents, string(b))
 		})
 	}
+}
+
+func Test_fdPwrite_append(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("pwrite on an append handle is not implemented on Windows")
+	}
+
+	tmpDir := t.TempDir()
+	pathName := "test_path"
+	require.NoError(t, os.WriteFile(joinPath(tmpDir, pathName), []byte("ABCDEF"), 0o600))
+
+	mod, r, log := requireProxyModule(t, wazero.NewModuleConfig().
+		WithFSConfig(wazero.NewFSConfig().WithDirMount(tmpDir, "/")))
+	defer r.Close(testCtx)
+
+	fsc := mod.(*wasm.ModuleInstance).Sys.FS()
+	preopen := getPreopen(t, fsc)
+
+	// Open the file with FD_APPEND and remember its fd.
+	fd, errno := fsc.OpenFile(preopen, pathName, experimentalsys.O_RDWR|experimentalsys.O_APPEND, 0)
+	require.EqualErrno(t, 0, errno)
+
+	// Move the file offset away from the end, so we can prove pwrite keeps it.
+	f, ok := fsc.LookupFile(fd)
+	require.True(t, ok)
+	newOffset, errno := f.File.Seek(2, io.SeekStart)
+	require.EqualErrno(t, 0, errno)
+	require.Equal(t, int64(2), newOffset)
+
+	iovs := uint32(1) // arbitrary offset
+	initialMemory := []byte{
+		'?',         // `iovs` is after this
+		10, 0, 0, 0, // = iovs[0].offset
+		1, 0, 0, 0, // = iovs[0].length
+		'?', // iovs[0].offset is after this
+		'Z', // iovs[0].length bytes
+		'?', // resultNwritten is after this
+	}
+	iovsCount := uint32(1)
+	resultNwritten := len(initialMemory) + 1
+	expectedMemory := append(
+		append([]byte{}, initialMemory...),
+		'?',        // resultNwritten is after this
+		1, 0, 0, 0, // sum(iovs[...].length) == length of "Z"
+		'?',
+	)
+
+	maskMemory(t, mod, len(expectedMemory))
+	require.True(t, mod.Memory().Write(0, initialMemory))
+
+	requireErrnoResult(t, wasip1.ErrnoSuccess, mod, wasip1.FdPwriteName, uint64(fd), uint64(iovs), uint64(iovsCount), 4, uint64(resultNwritten))
+	require.Equal(t, `
+==> wasi_snapshot_preview1.fd_pwrite(fd=4,iovs=1,iovs_len=1,offset=4)
+<== (nwritten=1,errno=ESUCCESS)
+`, "\n"+log.String())
+
+	actual, ok := mod.Memory().Read(0, uint32(len(expectedMemory)))
+	require.True(t, ok)
+	require.Equal(t, expectedMemory, actual)
+
+	// The byte lands at the given offset, and the file offset is unchanged.
+	b, err := os.ReadFile(joinPath(tmpDir, pathName))
+	require.NoError(t, err)
+	require.Equal(t, "ABCDZF", string(b))
+
+	newOffset, errno = f.File.Seek(0, io.SeekCurrent)
+	require.EqualErrno(t, 0, errno)
+	require.Equal(t, int64(2), newOffset)
+
+	// Turning FD_APPEND on after opening has the same behavior.
+	requireErrnoResult(t, wasip1.ErrnoSuccess, mod, wasip1.FdFdstatSetFlagsName, uint64(fd), uint64(wasip1.FD_APPEND))
+	log.Reset()
+
+	requireErrnoResult(t, wasip1.ErrnoSuccess, mod, wasip1.FdPwriteName, uint64(fd), uint64(iovs), uint64(iovsCount), 0, uint64(resultNwritten))
+	b, err = os.ReadFile(joinPath(tmpDir, pathName))
+	require.NoError(t, err)
+	require.Equal(t, "ZBCDZF", string(b))
 }
 
 func Test_fdPwrite_offset(t *testing.T) {
