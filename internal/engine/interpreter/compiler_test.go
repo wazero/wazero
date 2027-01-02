@@ -1181,29 +1181,29 @@ func TestCompile_Vec(t *testing.T) {
 		ret = addV128Const(ret)
 		ret = addV128Const(ret)
 		ret = addV128Const(ret)
-		return append(ret, wasm.OpcodeVecPrefix, vec, wasm.OpcodeDrop, wasm.OpcodeEnd)
+		return append(append(append(ret, wasm.OpcodeVecPrefix), leb128.EncodeUint32(uint32(vec))...), wasm.OpcodeDrop, wasm.OpcodeEnd)
 	}
 
 	vv2v := func(vec wasm.OpcodeVec) (ret []byte) {
 		ret = addV128Const(ret)
 		ret = addV128Const(ret)
-		return append(ret, wasm.OpcodeVecPrefix, vec, wasm.OpcodeDrop, wasm.OpcodeEnd)
+		return append(append(append(ret, wasm.OpcodeVecPrefix), leb128.EncodeUint32(uint32(vec))...), wasm.OpcodeDrop, wasm.OpcodeEnd)
 	}
 
 	vi2v := func(vec wasm.OpcodeVec) (ret []byte) {
 		ret = addV128Const(ret)
-		return append(ret, wasm.OpcodeI32Const, 1,
-			wasm.OpcodeVecPrefix, vec,
-			wasm.OpcodeDrop, wasm.OpcodeEnd)
+		ret = append(ret, wasm.OpcodeI32Const, 1, wasm.OpcodeVecPrefix)
+		ret = append(ret, leb128.EncodeUint32(uint32(vec))...)
+		return append(ret, wasm.OpcodeDrop, wasm.OpcodeEnd)
 	}
 
 	v2v := func(vec wasm.OpcodeVec) (ret []byte) {
 		ret = addV128Const(ret)
-		return append(ret, wasm.OpcodeVecPrefix, vec, wasm.OpcodeDrop, wasm.OpcodeEnd)
+		return append(append(append(ret, wasm.OpcodeVecPrefix), leb128.EncodeUint32(uint32(vec))...), wasm.OpcodeDrop, wasm.OpcodeEnd)
 	}
 
 	load := func(vec wasm.OpcodeVec, offset, align uint32) (ret []byte) {
-		ret = []byte{wasm.OpcodeI32Const, 1, 1, 1, 1, wasm.OpcodeVecPrefix, vec}
+		ret = append(append([]byte{wasm.OpcodeI32Const, 1, 1, 1, 1, wasm.OpcodeVecPrefix}, leb128.EncodeUint32(uint32(vec))...))
 		ret = append(ret, leb128.EncodeUint32(align)...)
 		ret = append(ret, leb128.EncodeUint32(offset)...)
 		ret = append(ret, wasm.OpcodeDrop, wasm.OpcodeEnd)
@@ -1212,7 +1212,7 @@ func TestCompile_Vec(t *testing.T) {
 
 	loadLane := func(vec wasm.OpcodeVec, offset, align uint32, lane byte) (ret []byte) {
 		ret = addV128Const([]byte{wasm.OpcodeI32Const, 1, 1, 1, 1})
-		ret = append(ret, wasm.OpcodeVecPrefix, vec)
+		ret = append(append(ret, wasm.OpcodeVecPrefix), leb128.EncodeUint32(uint32(vec))...)
 		ret = append(ret, leb128.EncodeUint32(align)...)
 		ret = append(ret, leb128.EncodeUint32(offset)...)
 		ret = append(ret, lane, wasm.OpcodeDrop, wasm.OpcodeEnd)
@@ -1221,7 +1221,7 @@ func TestCompile_Vec(t *testing.T) {
 
 	storeLane := func(vec wasm.OpcodeVec, offset, align uint32, lane byte) (ret []byte) {
 		ret = addV128Const([]byte{wasm.OpcodeI32Const, 0})
-		ret = append(ret, wasm.OpcodeVecPrefix, vec)
+		ret = append(append(ret, wasm.OpcodeVecPrefix), leb128.EncodeUint32(uint32(vec))...)
 		ret = append(ret, leb128.EncodeUint32(align)...)
 		ret = append(ret, leb128.EncodeUint32(offset)...)
 		ret = append(ret, lane, wasm.OpcodeEnd)
@@ -1230,7 +1230,7 @@ func TestCompile_Vec(t *testing.T) {
 
 	extractLane := func(vec wasm.OpcodeVec, lane byte) (ret []byte) {
 		ret = addV128Const(ret)
-		ret = append(ret, wasm.OpcodeVecPrefix, vec, lane, wasm.OpcodeDrop, wasm.OpcodeEnd)
+		ret = append(append(append(ret, wasm.OpcodeVecPrefix), leb128.EncodeUint32(uint32(vec))...), lane, wasm.OpcodeDrop, wasm.OpcodeEnd)
 		return
 	}
 
@@ -1248,7 +1248,7 @@ func TestCompile_Vec(t *testing.T) {
 			ret = append(ret, wasm.OpcodeF64Const, 0, 0, 0, 0, 0, 0, 0, 0)
 		}
 
-		ret = append(ret, wasm.OpcodeVecPrefix, vec, lane, wasm.OpcodeDrop, wasm.OpcodeEnd)
+		ret = append(append(append(ret, wasm.OpcodeVecPrefix), leb128.EncodeUint32(uint32(vec))...), lane, wasm.OpcodeDrop, wasm.OpcodeEnd)
 		return
 	}
 

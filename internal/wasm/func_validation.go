@@ -1414,10 +1414,13 @@ func (m *Module) validateFunctionWithMaxStackValues(
 				return fmt.Errorf("unknown misc opcode %#x", miscOpcode)
 			}
 		} else if op == OpcodeVecPrefix {
-			pc++
-			// Vector instructions come with two bytes where the first byte is always OpcodeVecPrefix,
-			// and the second byte determines the actual instruction.
-			vecOpcode := body[pc]
+			// Vector opcodes are u32 LEB128 values following OpcodeVecPrefix, so they do not
+			// necessarily fit in one byte.
+			vecOpcode, num, err := DecodeVecOpcode(body, pc+1)
+			if err != nil {
+				return err
+			}
+			pc += num
 			if err := enabledFeatures.RequireEnabled(api.CoreFeatureSIMD); err != nil {
 				return fmt.Errorf("%s invalid as %v", vectorInstructionName[vecOpcode], err)
 			}

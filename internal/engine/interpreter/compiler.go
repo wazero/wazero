@@ -1902,8 +1902,12 @@ operatorSwitch:
 			return fmt.Errorf("unsupported misc instruction in interpreterir: 0x%x", op)
 		}
 	case wasm.OpcodeVecPrefix:
-		c.pc++
-		switch vecOp := c.body[c.pc]; vecOp {
+		vecOp, num, err := wasm.DecodeVecOpcode(c.body, c.pc+1)
+		if err != nil {
+			return err
+		}
+		c.pc += num
+		switch vecOp {
 		case wasm.OpcodeVecV128Const:
 			c.pc++
 			lo := binary.LittleEndian.Uint64(c.body[c.pc : c.pc+8])
