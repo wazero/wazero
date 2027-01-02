@@ -1728,8 +1728,11 @@ func (c *Compiler) lowerCurrentOpcode() {
 		state.push(cvt.Return())
 
 	case wasm.OpcodeVecPrefix:
-		state.pc++
-		vecOp := c.wasmFunctionBody[state.pc]
+		vecOp, num, err := wasm.DecodeVecOpcode(c.wasmFunctionBody, uint64(state.pc+1))
+		if err != nil {
+			panic(fmt.Sprintf("failed to read vector opcode: %v", err))
+		}
+		state.pc += int(num)
 		switch vecOp {
 		case wasm.OpcodeVecV128Const:
 			state.pc++

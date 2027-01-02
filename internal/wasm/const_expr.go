@@ -115,10 +115,14 @@ func evaluateConstExpr(e *ConstantExpression, globalResolver func(globalIndex In
 			stack = append(stack, uint64(ref))
 			typeStack = append(typeStack, ValueTypeFuncref)
 		case OpcodeVecPrefix:
-			if data[pc] != OpcodeVecV128Const {
-				return nil, 0, fmt.Errorf("invalid vector opcode for const expression: %#x", data[pc-1])
+			vecOp, n, err := DecodeVecOpcode(data, pc)
+			if err != nil {
+				return nil, 0, err
 			}
-			pc++
+			if vecOp != OpcodeVecV128Const {
+				return nil, 0, fmt.Errorf("invalid vector opcode for const expression: %#x", vecOp)
+			}
+			pc += n
 			if len(data[pc:]) < 16 {
 				return nil, 0, fmt.Errorf("%s needs 16 bytes but was %d bytes", OpcodeVecV128ConstName, len(data[pc:]))
 			}

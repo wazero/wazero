@@ -83,13 +83,13 @@ func decodeConstantExpression(r *bytes.Reader, enabledFeatures api.CoreFeatures,
 			if err := enabledFeatures.RequireEnabled(api.CoreFeatureSIMD); err != nil {
 				return fmt.Errorf("vector instructions are not supported as %w", err)
 			}
-			opcode, err = r.ReadByte()
+			vecOp, _, err := leb128.DecodeUint32(r)
 			if err != nil {
 				return fmt.Errorf("read vector instruction opcode suffix: %w", err)
 			}
 
-			if opcode != wasm.OpcodeVecV128Const {
-				return fmt.Errorf("invalid vector opcode for const expression: %#x", opcode)
+			if vecOp != uint32(wasm.OpcodeVecV128Const) {
+				return fmt.Errorf("invalid vector opcode for const expression: %#x", vecOp)
 			}
 
 			n, err := r.Read(make([]byte, 16))

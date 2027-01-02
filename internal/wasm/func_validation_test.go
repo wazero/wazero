@@ -2715,6 +2715,12 @@ func TestModule_funcValidation_Select_error(t *testing.T) {
 	}
 }
 
+func vecLEB(vec OpcodeVec) []byte { return leb128.EncodeUint32(uint32(vec)) }
+
+func appendVec(in []byte, vec OpcodeVec) []byte {
+	return append(append(in, OpcodeVecPrefix), vecLEB(vec)...)
+}
+
 func TestModule_funcValidation_SIMD(t *testing.T) {
 	addV128Const := func(in []byte) []byte {
 		return append(in, OpcodeVecPrefix,
@@ -2725,9 +2731,8 @@ func TestModule_funcValidation_SIMD(t *testing.T) {
 	vv2v := func(vec OpcodeVec) (ret []byte) {
 		ret = addV128Const(ret)
 		ret = addV128Const(ret)
+		ret = appendVec(ret, vec)
 		return append(ret,
-			OpcodeVecPrefix,
-			vec,
 			OpcodeDrop,
 			OpcodeEnd,
 		)
@@ -2736,9 +2741,8 @@ func TestModule_funcValidation_SIMD(t *testing.T) {
 		ret = addV128Const(ret)
 		ret = addV128Const(ret)
 		ret = addV128Const(ret)
+		ret = appendVec(ret, vec)
 		return append(ret,
-			OpcodeVecPrefix,
-			vec,
 			OpcodeDrop,
 			OpcodeEnd,
 		)
@@ -2746,9 +2750,8 @@ func TestModule_funcValidation_SIMD(t *testing.T) {
 
 	v2v := func(vec OpcodeVec) (ret []byte) {
 		ret = addV128Const(ret)
+		ret = appendVec(ret, vec)
 		return append(ret,
-			OpcodeVecPrefix,
-			vec,
 			OpcodeDrop,
 			OpcodeEnd,
 		)
@@ -2756,21 +2759,16 @@ func TestModule_funcValidation_SIMD(t *testing.T) {
 
 	vi2v := func(vec OpcodeVec) (ret []byte) {
 		ret = addV128Const(ret)
+		ret = append(ret, OpcodeI32Const, 1)
+		ret = appendVec(ret, vec)
 		return append(ret,
-			OpcodeI32Const, 1,
-			OpcodeVecPrefix,
-			vec,
 			OpcodeDrop,
 			OpcodeEnd,
 		)
 	}
 
 	load := func(vec OpcodeVec, offset, align uint32) (ret []byte) {
-		ret = []byte{
-			OpcodeI32Const, 1,
-			OpcodeVecPrefix,
-			vec,
-		}
+		ret = appendVec([]byte{OpcodeI32Const, 1}, vec)
 
 		ret = append(ret, leb128.EncodeUint32(align)...)
 		ret = append(ret, leb128.EncodeUint32(offset)...)
@@ -2783,10 +2781,7 @@ func TestModule_funcValidation_SIMD(t *testing.T) {
 
 	loadLane := func(vec OpcodeVec, offset, align uint32, lane byte) (ret []byte) {
 		ret = addV128Const([]byte{OpcodeI32Const, 1})
-		ret = append(ret,
-			OpcodeVecPrefix,
-			vec,
-		)
+		ret = appendVec(ret, vec)
 
 		ret = append(ret, leb128.EncodeUint32(align)...)
 		ret = append(ret, leb128.EncodeUint32(offset)...)
@@ -2800,10 +2795,7 @@ func TestModule_funcValidation_SIMD(t *testing.T) {
 
 	storeLane := func(vec OpcodeVec, offset, align uint32, lane byte) (ret []byte) {
 		ret = addV128Const([]byte{OpcodeI32Const, 1})
-		ret = append(ret,
-			OpcodeVecPrefix,
-			vec,
-		)
+		ret = appendVec(ret, vec)
 		ret = append(ret, leb128.EncodeUint32(align)...)
 		ret = append(ret, leb128.EncodeUint32(offset)...)
 		ret = append(ret,
@@ -2815,9 +2807,8 @@ func TestModule_funcValidation_SIMD(t *testing.T) {
 
 	extractLane := func(vec OpcodeVec, lane byte) (ret []byte) {
 		ret = addV128Const(ret)
+		ret = appendVec(ret, vec)
 		ret = append(ret,
-			OpcodeVecPrefix,
-			vec,
 			lane,
 			OpcodeDrop,
 			OpcodeEnd,
@@ -2839,9 +2830,8 @@ func TestModule_funcValidation_SIMD(t *testing.T) {
 			ret = append(ret, OpcodeF64Const, 0, 0, 0, 0, 0, 0, 0, 0)
 		}
 
+		ret = appendVec(ret, vec)
 		ret = append(ret,
-			OpcodeVecPrefix,
-			vec,
 			lane,
 			OpcodeDrop,
 			OpcodeEnd,
@@ -2861,9 +2851,8 @@ func TestModule_funcValidation_SIMD(t *testing.T) {
 			ret = append(ret, OpcodeF64Const, 0, 0, 0, 0, 0, 0, 0, 0)
 		}
 
+		ret = appendVec(ret, vec)
 		ret = append(ret,
-			OpcodeVecPrefix,
-			vec,
 			OpcodeDrop,
 			OpcodeEnd,
 		)
@@ -3214,7 +3203,7 @@ func TestModule_funcValidation_SIMD_error(t *testing.T) {
 			name: "simd disabled",
 			body: []byte{
 				OpcodeVecPrefix,
-				OpcodeVecF32x4Abs,
+				0xe0, 0x01,
 			},
 			flag:        api.CoreFeaturesV1,
 			expectedErr: "f32x4.abs invalid as feature \"simd\" is disabled",
@@ -3223,7 +3212,7 @@ func TestModule_funcValidation_SIMD_error(t *testing.T) {
 			name: "v128.const immediate",
 			body: []byte{
 				OpcodeVecPrefix,
-				OpcodeVecV128Const,
+				0x0c,
 				1, 1, 1, 1, 1, 1, 1, 1,
 				1, 1, 1, 1, 1, 1, 1,
 			},
@@ -3234,11 +3223,11 @@ func TestModule_funcValidation_SIMD_error(t *testing.T) {
 			name: "i32x4.add operand",
 			body: []byte{
 				OpcodeVecPrefix,
-				OpcodeVecV128Const,
+				0x0c,
 				1, 1, 1, 1, 1, 1, 1, 1,
 				1, 1, 1, 1, 1, 1, 1, 1,
 				OpcodeVecPrefix,
-				OpcodeVecI32x4Add,
+				0xae, 0x01,
 				OpcodeDrop,
 				OpcodeEnd,
 			},
@@ -3249,11 +3238,11 @@ func TestModule_funcValidation_SIMD_error(t *testing.T) {
 			name: "i64x2.add operand",
 			body: []byte{
 				OpcodeVecPrefix,
-				OpcodeVecV128Const,
+				0x0c,
 				1, 1, 1, 1, 1, 1, 1, 1,
 				1, 1, 1, 1, 1, 1, 1, 1,
 				OpcodeVecPrefix,
-				OpcodeVecI64x2Add,
+				0xce, 0x01,
 				OpcodeDrop,
 				OpcodeEnd,
 			},
@@ -3265,7 +3254,7 @@ func TestModule_funcValidation_SIMD_error(t *testing.T) {
 			flag: api.CoreFeatureSIMD,
 			body: []byte{
 				OpcodeVecPrefix,
-				OpcodeVecV128i8x16Shuffle,
+				0x0d,
 			},
 			expectedErr: "16 lane indexes for v128.shuffle not found",
 		},
@@ -3274,7 +3263,7 @@ func TestModule_funcValidation_SIMD_error(t *testing.T) {
 			flag: api.CoreFeatureSIMD,
 			body: []byte{
 				OpcodeVecPrefix,
-				OpcodeVecV128i8x16Shuffle,
+				0x0d,
 				0xff, 0, 0, 0, 0, 0, 0, 0,
 				0, 0, 0, 0, 0, 0, 0, 0,
 			},
@@ -3285,11 +3274,9 @@ func TestModule_funcValidation_SIMD_error(t *testing.T) {
 	addExtractOrReplaceLaneOutOfIndexCase := func(op OpcodeVec, lane, laneCeil byte) {
 		n := VectorInstructionName(op)
 		tests = append(tests, testCase{
-			name: n + "/lane index out of range",
-			flag: api.CoreFeatureSIMD,
-			body: []byte{
-				OpcodeVecPrefix, op, lane,
-			},
+			name:        n + "/lane index out of range",
+			flag:        api.CoreFeatureSIMD,
+			body:        append(appendVec(nil, op), lane),
 			expectedErr: fmt.Sprintf("invalid lane index %d >= %d for %s", lane, laneCeil, n),
 		})
 	}
@@ -3312,13 +3299,9 @@ func TestModule_funcValidation_SIMD_error(t *testing.T) {
 	addStoreOrLoadLaneOutOfIndexCase := func(op OpcodeVec, lane, laneCeil byte) {
 		n := VectorInstructionName(op)
 		tests = append(tests, testCase{
-			name: n + "/lane index out of range",
-			flag: api.CoreFeatureSIMD,
-			body: []byte{
-				OpcodeVecPrefix, op,
-				0, 0, // align and offset.
-				lane,
-			},
+			name:        n + "/lane index out of range",
+			flag:        api.CoreFeatureSIMD,
+			body:        append(append(appendVec(nil, op), 0, 0), lane),
 			expectedErr: fmt.Sprintf("invalid lane index %d >= %d for %s", lane, laneCeil, n),
 		})
 	}
